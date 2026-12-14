@@ -8,6 +8,7 @@ use axum::body::Bytes;
 use axum::extract::{Multipart, Query, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Redirect, Response};
+use base64::Engine;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -255,23 +256,38 @@ pub async fn favicon_image(State(state): State<AppState>, MaybeUser(user): Maybe
     render_favicon(&state, user.as_ref(), cache).await
 }
 
+/// Safari can keep a previously cached SVG instead of replacing it with a PNG favicon.
+pub async fn favicon_svg(State(state): State<AppState>, MaybeUser(user): MaybeUser, Query(query): Query<FaviconQuery>) -> ApiResult<Response> {
+    let Some(png) = load_favicon_png(&state, user.as_ref()).await? else { return Ok(default_favicon()) };
+    let encoded = base64::engine::general_purpose::STANDARD.encode(png);
+    // Only a server-encoded raster image is embedded, never uploaded SVG markup.
+    let svg = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64"><image width="64" height="64" href="data:image/png;base64,{encoded}" /></svg>"#
+    );
+    let cache = if query.v.is_some() { "private, max-age=86400" } else { "private, max-age=300" };
+    Ok(([(header::CONTENT_TYPE, "image/svg+xml"), (header::CACHE_CONTROL, cache), (header::X_CONTENT_TYPE_OPTIONS, "nosniff")], svg).into_response())
+}
+
 fn default_favicon() -> Response {
     ([(header::CACHE_CONTROL, "no-cache")], Redirect::temporary("/favicon.svg")).into_response()
 }
 
 async fn render_favicon(state: &AppState, user: Option<&User>, cache: &'static str) -> ApiResult<Response> {
-    let data = match logo_data(state, user).await {
-        Ok((_, data)) => data,
-        Err(ApiError::NotFound(_)) => return Ok(default_favicon()),
-        Err(err) => return Err(err),
-    };
-    let png = tokio::task::spawn_blocking(move || favicon_png(&data)).await.map_err(|err| ApiError::Internal(err.into()))?;
-    Ok(match png {
+    Ok(match load_favicon_png(state, user).await? {
         Some(data) => {
             ([(header::CONTENT_TYPE, "image/png"), (header::CACHE_CONTROL, cache), (header::X_CONTENT_TYPE_OPTIONS, "nosniff")], data).into_response()
         }
         None => default_favicon(),
     })
+}
+
+async fn load_favicon_png(state: &AppState, user: Option<&User>) -> ApiResult<Option<Vec<u8>>> {
+    let data = match logo_data(state, user).await {
+        Ok((_, data)) => data,
+        Err(ApiError::NotFound(_)) => return Ok(None),
+        Err(err) => return Err(err),
+    };
+    tokio::task::spawn_blocking(move || favicon_png(&data)).await.map_err(|err| ApiError::Internal(err.into()))
 }
 
 #[derive(Deserialize)]

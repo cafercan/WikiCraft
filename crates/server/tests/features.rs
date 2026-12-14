@@ -850,6 +850,8 @@ async fn space_categories() {
 
 #[tokio::test]
 async fn workspace_name_and_logo() {
+    use base64::Engine;
+
     let static_dir = tempfile::tempdir().unwrap();
     std::fs::write(static_dir.path().join("index.html"), include_bytes!("../../../web/index.html")).unwrap();
     let app = common::spawn_with(|config| config.static_dir = static_dir.path().into()).await;
@@ -914,8 +916,16 @@ async fn workspace_name_and_logo() {
     assert_eq!(r.status(), 200);
     assert_eq!(r.headers()["cache-control"], "private, max-age=86400");
 
-    let href = format!(r#"<link rel="icon" href="/favicon.png?v={}" />"#, me["workspace"]["logoVersion"].as_str().unwrap());
-    for path in ["/", "/index.html", "/login", "/pages/example"] {
+    let svg_url = format!("/workspace-favicon.svg?v={}", me["workspace"]["logoVersion"].as_str().unwrap());
+    let svg = no_redirect.get(format!("{}{svg_url}", app.base)).send().await.unwrap().error_for_status().unwrap();
+    assert_eq!(svg.status(), 200);
+    assert_eq!(svg.headers()["content-type"], "image/svg+xml");
+    assert_eq!(svg.headers()["x-content-type-options"], "nosniff");
+    let svg = svg.text().await.unwrap();
+    let encoded = svg.split_once("data:image/png;base64,").unwrap().1.split('"').next().unwrap();
+    assert_eq!(base64::engine::general_purpose::STANDARD.decode(encoded).unwrap(), r.bytes().await.unwrap().as_ref());
+    let href = format!(r#"<link rel="icon" href="{svg_url}" type="image/svg+xml" sizes="any" />"#);
+    for path in ["/", "/index.html", "/login", "/login?next=%2F", "/pages/example"] {
         let r = no_redirect.get(format!("{}{path}", app.base)).send().await.unwrap().error_for_status().unwrap();
         assert_eq!(r.headers()["cache-control"], "no-store");
         assert!(r.text().await.unwrap().contains(&href), "missing favicon in {path}");
@@ -926,7 +936,8 @@ async fn workspace_name_and_logo() {
     assert_eq!(favicon("/workspace/favicon").await.unwrap().headers()["location"], "/favicon.svg");
     assert_eq!(browser_icon("").await.unwrap().headers()["location"], "/favicon.svg");
     let html = no_redirect.get(&app.base).send().await.unwrap().error_for_status().unwrap().text().await.unwrap();
-    assert!(html.contains(r#"<link rel="icon" href="/favicon.svg" />"#));
+    assert!(html.contains(r#"<link rel="icon" href="/favicon.svg" type="image/svg+xml" sizes="any" />"#));
+    assert_eq!(no_redirect.get(format!("{}{svg_url}", app.base)).send().await.unwrap().headers()["location"], "/favicon.svg");
 }
 
 #[tokio::test]

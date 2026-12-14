@@ -77,10 +77,14 @@ async fn render_index(db: &PgPool, html: &[u8]) -> Response {
         })
         .flatten();
     let favicon = match version {
-        Some(v) if !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()) => format!("/favicon.png?v={v}"),
+        Some(v) if !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()) => format!("/workspace-favicon.svg?v={v}"),
         _ => "/favicon.svg".into(),
     };
-    let html = String::from_utf8_lossy(html).replacen(r#"<link rel="icon" href="/favicon.png" />"#, &format!(r#"<link rel="icon" href="{favicon}" />"#), 1);
+    let html = String::from_utf8_lossy(html).replacen(
+        r#"<link rel="icon" href="/favicon.png" />"#,
+        &format!(r#"<link rel="icon" href="{favicon}" type="image/svg+xml" sizes="any" />"#),
+        1,
+    );
     ([(header::CACHE_CONTROL, "no-store")], axum::response::Html(html)).into_response()
 }
 
