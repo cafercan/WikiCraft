@@ -232,11 +232,8 @@ pub async fn logo(State(state): State<AppState>, MaybeUser(user): MaybeUser) -> 
     Ok(([(header::CONTENT_TYPE, kind), (header::CACHE_CONTROL, "public, max-age=300"), (header::X_CONTENT_TYPE_OPTIONS, "nosniff")], data).into_response())
 }
 
-/// Serve a small PNG for browser tabs, including on the initial HTML load.
+/// The API's unversioned address redirects to the cacheable versioned one.
 pub async fn favicon(State(state): State<AppState>, MaybeUser(user): MaybeUser, Query(query): Query<FaviconQuery>) -> ApiResult<Response> {
-    let fallback = || ([(header::CACHE_CONTROL, "no-cache")], Redirect::temporary("/favicon.svg")).into_response();
-    // the address in index.html has no version: send browsers to the versioned (cacheable) one,
-    // so the logo isn't decoded and scaled on every page load
     if query.v.is_none() {
         let version: Option<String> = match &user {
             Some(u) => logo_version(&state, u.workspace_id).await?,
@@ -246,21 +243,34 @@ pub async fn favicon(State(state): State<AppState>, MaybeUser(user): MaybeUser, 
             Some(v) if !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()) => {
                 ([(header::CACHE_CONTROL, "no-cache")], Redirect::temporary(&format!("/api/workspace/favicon?v={v}"))).into_response()
             }
-            _ => fallback(),
+            _ => default_favicon(),
         });
     }
-    let data = match logo_data(&state, user.as_ref()).await {
+    render_favicon(&state, user.as_ref(), "private, max-age=86400").await
+}
+
+/// The browser tab loads the workspace image directly, even before the web app starts.
+pub async fn favicon_image(State(state): State<AppState>, MaybeUser(user): MaybeUser, Query(query): Query<FaviconQuery>) -> ApiResult<Response> {
+    let cache = if query.v.is_some() { "private, max-age=86400" } else { "private, max-age=300" };
+    render_favicon(&state, user.as_ref(), cache).await
+}
+
+fn default_favicon() -> Response {
+    ([(header::CACHE_CONTROL, "no-cache")], Redirect::temporary("/favicon.svg")).into_response()
+}
+
+async fn render_favicon(state: &AppState, user: Option<&User>, cache: &'static str) -> ApiResult<Response> {
+    let data = match logo_data(state, user).await {
         Ok((_, data)) => data,
-        Err(ApiError::NotFound(_)) => return Ok(fallback()),
+        Err(ApiError::NotFound(_)) => return Ok(default_favicon()),
         Err(err) => return Err(err),
     };
     let png = tokio::task::spawn_blocking(move || favicon_png(&data)).await.map_err(|err| ApiError::Internal(err.into()))?;
     Ok(match png {
         Some(data) => {
-            ([(header::CONTENT_TYPE, "image/png"), (header::CACHE_CONTROL, "private, max-age=86400"), (header::X_CONTENT_TYPE_OPTIONS, "nosniff")], data)
-                .into_response()
+            ([(header::CONTENT_TYPE, "image/png"), (header::CACHE_CONTROL, cache), (header::X_CONTENT_TYPE_OPTIONS, "nosniff")], data).into_response()
         }
-        None => fallback(),
+        None => default_favicon(),
     })
 }
 
