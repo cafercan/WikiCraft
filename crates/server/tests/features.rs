@@ -879,7 +879,7 @@ async fn workspace_name_and_logo() {
     assert_eq!(r.headers()["x-content-type-options"], "nosniff");
     assert_eq!(r.bytes().await.unwrap().to_vec(), png);
 
-    // the browser icon: the unversioned address (index.html) redirects to the cacheable one
+    // The existing API address still redirects to the versioned resource.
     let no_redirect = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().unwrap();
     let favicon = |path: &str| no_redirect.get(app.url(path)).send();
     let r = favicon("/workspace/favicon").await.unwrap();
@@ -888,6 +888,8 @@ async fn workspace_name_and_logo() {
     assert_eq!(versioned, format!("/api/workspace/favicon?v={}", me["workspace"]["logoVersion"].as_str().unwrap()));
     // a logo that doesn't decode falls back to the built-in mark
     assert_eq!(favicon(&versioned["/api".len()..]).await.unwrap().headers()["location"], "/favicon.svg");
+    let browser_icon = |query: &str| no_redirect.get(format!("{}/favicon.png{query}", app.base)).send();
+    assert_eq!(browser_icon("").await.unwrap().headers()["location"], "/favicon.svg");
     // a real (wide) logo becomes a centred 64×64 PNG
     let mut wide = std::io::Cursor::new(Vec::new());
     image::RgbaImage::from_pixel(200, 100, image::Rgba([255, 0, 0, 255])).write_to(&mut wide, image::ImageFormat::Png).unwrap();
@@ -900,9 +902,20 @@ async fn workspace_name_and_logo() {
     assert_eq!(icon.get_pixel(32, 2)[3], 0, "transparent padding above");
     assert_eq!(icon.get_pixel(32, 32).0, [255, 0, 0, 255]);
 
+    // The HTML's icon loads directly for a fresh, signed-out browser.
+    let r = browser_icon("").await.unwrap();
+    assert_eq!(r.status(), 200);
+    assert_eq!(r.headers()["content-type"], "image/png");
+    assert_eq!(r.headers()["cache-control"], "private, max-age=300");
+    assert_eq!(image::load_from_memory(&r.bytes().await.unwrap()).unwrap().into_rgba8(), icon);
+    let r = browser_icon(&format!("?v={}", me["workspace"]["logoVersion"].as_str().unwrap())).await.unwrap();
+    assert_eq!(r.status(), 200);
+    assert_eq!(r.headers()["cache-control"], "private, max-age=86400");
+
     assert_eq!(app.delete(&owner, "/admin/workspace/logo").await, 204);
     assert_eq!(app.get(&common::client(), "/workspace/logo").await.0, 404);
     assert_eq!(favicon("/workspace/favicon").await.unwrap().headers()["location"], "/favicon.svg");
+    assert_eq!(browser_icon("").await.unwrap().headers()["location"], "/favicon.svg");
 }
 
 #[tokio::test]

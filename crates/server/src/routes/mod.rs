@@ -290,6 +290,7 @@ pub fn router(state: AppState) -> Router {
         .nest("/api/v1", saml_routes(api.clone()))
         .nest("/api", saml_routes(api))
         .merge(legacy)
+        .route("/favicon.png", get(branding::favicon_image))
         .fallback_service(spa)
         .layer(tower_http::compression::CompressionLayer::new())
         .layer(axum::middleware::from_fn_with_state(state.clone(), crate::metrics::track))
