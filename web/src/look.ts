@@ -103,9 +103,10 @@ function render() {
 
 /** The workspace logo doubles as the browser tab icon; without one, the WikiCraft mark. */
 export function applyFavicon(logoVersion: string | null | undefined) {
+  if (logoVersion === undefined) return
   const link = document.querySelector<HTMLLinkElement>('link[rel="icon"]')
   if (!link) return
-  const href = logoVersion ? `/favicon.png?v=${encodeURIComponent(logoVersion)}` : '/favicon.png'
+  const href = logoVersion ? `/favicon.png?v=${encodeURIComponent(logoVersion)}` : '/favicon.svg'
   if (link.getAttribute('href') === href) return
   link.setAttribute('href', href)
 }

@@ -850,7 +850,9 @@ async fn space_categories() {
 
 #[tokio::test]
 async fn workspace_name_and_logo() {
-    let app = common::spawn().await;
+    let static_dir = tempfile::tempdir().unwrap();
+    std::fs::write(static_dir.path().join("index.html"), include_bytes!("../../../web/index.html")).unwrap();
+    let app = common::spawn_with(|config| config.static_dir = static_dir.path().into()).await;
     let owner = app.setup().await;
     let (member, _) = app.user(&owner, "wl@acme.test", "member").await;
     assert_eq!(app.put(&member, "/admin/workspace", json!({"name": "Hijack"})).await.0, 403);
@@ -912,10 +914,19 @@ async fn workspace_name_and_logo() {
     assert_eq!(r.status(), 200);
     assert_eq!(r.headers()["cache-control"], "private, max-age=86400");
 
+    let href = format!(r#"<link rel="icon" href="/favicon.png?v={}" />"#, me["workspace"]["logoVersion"].as_str().unwrap());
+    for path in ["/", "/index.html", "/login", "/pages/example"] {
+        let r = no_redirect.get(format!("{}{path}", app.base)).send().await.unwrap().error_for_status().unwrap();
+        assert_eq!(r.headers()["cache-control"], "no-store");
+        assert!(r.text().await.unwrap().contains(&href), "missing favicon in {path}");
+    }
+
     assert_eq!(app.delete(&owner, "/admin/workspace/logo").await, 204);
     assert_eq!(app.get(&common::client(), "/workspace/logo").await.0, 404);
     assert_eq!(favicon("/workspace/favicon").await.unwrap().headers()["location"], "/favicon.svg");
     assert_eq!(browser_icon("").await.unwrap().headers()["location"], "/favicon.svg");
+    let html = no_redirect.get(&app.base).send().await.unwrap().error_for_status().unwrap().text().await.unwrap();
+    assert!(html.contains(r#"<link rel="icon" href="/favicon.svg" />"#));
 }
 
 #[tokio::test]
