@@ -14,6 +14,7 @@ export default defineConfig({
     fs: { allow: ['..'] },
     proxy: {
       '/api': { target: backend, changeOrigin: false, ws: true },
+      '/favicon.png': { target: backend, changeOrigin: false },
     },
   },
   build: {
