@@ -260,7 +260,7 @@ pub fn router(state: AppState) -> Router {
         // JSON bodies (pages can be big, but not gigabytes); uploads override this per route
         .layer(DefaultBodyLimit::max(16 * 1024 * 1024));
 
-    let spa = crate::web_assets::service(&state.config.static_dir);
+    let web = crate::web_assets::router(&state.config.static_dir, state.db.clone());
     // HTTPS deployments: browsers stay on HTTPS (one year; no includeSubDomains, other hosts of
     // the domain are none of our business)
     let hsts = state.config.base_url.starts_with("https://").then(|| {
@@ -291,7 +291,7 @@ pub fn router(state: AppState) -> Router {
         .nest("/api", saml_routes(api))
         .merge(legacy)
         .route("/favicon.png", get(branding::favicon_image))
-        .fallback_service(spa)
+        .merge(web)
         .layer(tower_http::compression::CompressionLayer::new())
         .layer(axum::middleware::from_fn_with_state(state.clone(), crate::metrics::track))
         // request ids: accepted from / returned to the client and attached to every log line
