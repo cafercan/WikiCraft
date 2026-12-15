@@ -890,10 +890,10 @@ async fn workspace_name_and_logo() {
     assert_eq!(r.status(), 307);
     let versioned = r.headers()["location"].to_str().unwrap().to_string();
     assert_eq!(versioned, format!("/api/workspace/favicon?v={}", me["workspace"]["logoVersion"].as_str().unwrap()));
-    // a logo that doesn't decode falls back to the built-in mark
-    assert_eq!(favicon(&versioned["/api".len()..]).await.unwrap().headers()["location"], "/favicon.svg");
+    // An unreadable configured logo must not return the built-in mark.
+    assert_eq!(favicon(&versioned["/api".len()..]).await.unwrap().status(), 404);
     let browser_icon = |query: &str| no_redirect.get(format!("{}/favicon.png{query}", app.base)).send();
-    assert_eq!(browser_icon("").await.unwrap().headers()["location"], "/favicon.svg");
+    assert_eq!(browser_icon("").await.unwrap().status(), 404);
     // a real (wide) logo becomes a centred 64×64 PNG
     let mut wide = std::io::Cursor::new(Vec::new());
     image::RgbaImage::from_pixel(200, 100, image::Rgba([255, 0, 0, 255])).write_to(&mut wide, image::ImageFormat::Png).unwrap();
@@ -910,25 +910,41 @@ async fn workspace_name_and_logo() {
     let r = browser_icon("").await.unwrap();
     assert_eq!(r.status(), 200);
     assert_eq!(r.headers()["content-type"], "image/png");
-    assert_eq!(r.headers()["cache-control"], "private, max-age=300");
+    assert_eq!(r.headers()["cache-control"], "private, no-cache");
     assert_eq!(image::load_from_memory(&r.bytes().await.unwrap()).unwrap().into_rgba8(), icon);
     let r = browser_icon(&format!("?v={}", me["workspace"]["logoVersion"].as_str().unwrap())).await.unwrap();
     assert_eq!(r.status(), 200);
     assert_eq!(r.headers()["cache-control"], "private, max-age=86400");
 
-    let svg_url = format!("/workspace-favicon.svg?v={}", me["workspace"]["logoVersion"].as_str().unwrap());
+    let svg_url = format!("/favicon.svg?v={}", me["workspace"]["logoVersion"].as_str().unwrap());
     let svg = no_redirect.get(format!("{}{svg_url}", app.base)).send().await.unwrap().error_for_status().unwrap();
     assert_eq!(svg.status(), 200);
     assert_eq!(svg.headers()["content-type"], "image/svg+xml");
     assert_eq!(svg.headers()["x-content-type-options"], "nosniff");
     let svg = svg.text().await.unwrap();
+    for path in ["/favicon.svg", "/workspace-favicon.svg"] {
+        let legacy = no_redirect.get(format!("{}{path}", app.base)).send().await.unwrap().error_for_status().unwrap();
+        assert_eq!(legacy.headers()["cache-control"], "private, no-cache");
+        assert_eq!(legacy.text().await.unwrap(), svg);
+    }
+    for (path, kind) in [("/favicon.ico", "image/x-icon"), ("/apple-touch-icon.png", "image/png"), ("/apple-touch-icon-precomposed.png", "image/png")] {
+        let legacy = no_redirect.get(format!("{}{path}", app.base)).send().await.unwrap().error_for_status().unwrap();
+        assert_eq!(legacy.headers()["content-type"], kind);
+        assert_eq!(image::load_from_memory(&legacy.bytes().await.unwrap()).unwrap().into_rgba8(), icon);
+    }
     let encoded = svg.split_once("data:image/png;base64,").unwrap().1.split('"').next().unwrap();
     assert_eq!(base64::engine::general_purpose::STANDARD.decode(encoded).unwrap(), r.bytes().await.unwrap().as_ref());
-    let href = format!(r#"<link rel="icon" href="{svg_url}" type="image/svg+xml" sizes="any" />"#);
+    let png_url = format!("/favicon.png?v={}", me["workspace"]["logoVersion"].as_str().unwrap());
+    let png_link = format!(r#"<link rel="icon" href="{png_url}" type="image/png" sizes="64x64" />"#);
+    let svg_link = format!(r#"<link rel="icon" href="{svg_url}" type="image/svg+xml" sizes="any" />"#);
     for path in ["/", "/index.html", "/login", "/login?next=%2F", "/pages/example"] {
         let r = no_redirect.get(format!("{}{path}", app.base)).send().await.unwrap().error_for_status().unwrap();
         assert_eq!(r.headers()["cache-control"], "no-store");
-        assert!(r.text().await.unwrap().contains(&href), "missing favicon in {path}");
+        let html = r.text().await.unwrap();
+        assert!(html.contains(&format!(r#"<link rel="apple-touch-icon" href="{png_url}" sizes="64x64" />"#)));
+        let png = html.find(&png_link).unwrap_or_else(|| panic!("missing PNG fallback in {path}"));
+        let svg = html.find(&svg_link).unwrap_or_else(|| panic!("missing SVG favicon in {path}"));
+        assert!(png < svg, "SVG should be declared last in {path}");
     }
 
     assert_eq!(app.delete(&owner, "/admin/workspace/logo").await, 204);
@@ -936,8 +952,10 @@ async fn workspace_name_and_logo() {
     assert_eq!(favicon("/workspace/favicon").await.unwrap().headers()["location"], "/favicon.svg");
     assert_eq!(browser_icon("").await.unwrap().headers()["location"], "/favicon.svg");
     let html = no_redirect.get(&app.base).send().await.unwrap().error_for_status().unwrap().text().await.unwrap();
+    assert!(html.contains(r#"<link rel="icon" href="/favicon.png" type="image/png" sizes="64x64" />"#));
     assert!(html.contains(r#"<link rel="icon" href="/favicon.svg" type="image/svg+xml" sizes="any" />"#));
-    assert_eq!(no_redirect.get(format!("{}{svg_url}", app.base)).send().await.unwrap().headers()["location"], "/favicon.svg");
+    let fallback = no_redirect.get(format!("{}{svg_url}", app.base)).send().await.unwrap().error_for_status().unwrap();
+    assert_eq!(fallback.text().await.unwrap(), include_str!("../assets/default-favicon.svg"));
 }
 
 #[tokio::test]

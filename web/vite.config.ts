@@ -15,6 +15,9 @@ export default defineConfig({
     proxy: {
       '/api': { target: backend, changeOrigin: false, ws: true },
       '/favicon.png': { target: backend, changeOrigin: false },
+      '/favicon.svg': { target: backend, changeOrigin: false },
+      '/favicon.ico': { target: backend, changeOrigin: false },
+      '/apple-touch-icon': { target: backend, changeOrigin: false },
       '/workspace-favicon.svg': { target: backend, changeOrigin: false },
     },
   },
