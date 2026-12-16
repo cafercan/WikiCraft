@@ -1,9 +1,10 @@
 import { t as _t } from '../i18n'
 import { BubbleMenu } from '@tiptap/react/menus'
 import { useEditorState, type Editor } from '@tiptap/react'
-import { ArrowDownAZ, ArrowDownToLine, ArrowDownZA, ArrowLeftToLine, ArrowRightToLine, ArrowUpToLine, Columns3, Combine, PaintBucket, Rows3, Split, Trash2, ListOrdered } from 'lucide-react'
+import { ArrowDownAZ, ArrowDownToLine, ArrowDownZA, ArrowLeftToLine, ArrowRightToLine, ArrowUpToLine, Columns3, Combine, PaintBucket, Rows3, Split, Trash2, ListOrdered, MoveHorizontal } from 'lucide-react'
 import { useState } from 'react'
 import { Fragment, type Node as PMNode } from '@tiptap/pm/model'
+import { setFixedColumns } from './FixedColumns'
 
 /** The table around the cursor and the cursor's column, when the table has no merged cells. */
 function tableAt(editor: Editor): { node: PMNode; pos: number; col: number } | null {
@@ -69,6 +70,13 @@ export function TableMenu({ editor }: { editor: Editor }) {
   // re-render when the table's width mode changes (the menu doesn't otherwise follow attribute updates)
   const layout = useEditorState({ editor, selector: (ctx) => (ctx.editor.getAttributes('table').layout as string | null) ?? 'default' })
   const numbered = useEditorState({ editor, selector: (ctx) => !!ctx.editor.getAttributes('table').numbered })
+  const fixedColumns = useEditorState({ editor, selector: (ctx) => !!ctx.editor.getAttributes('table').fixedColumns })
+  /** the table around the cursor (also with merged cells) */
+  const tablePos = (): number | null => {
+    const { $from } = editor.state.selection
+    for (let d = $from.depth; d > 0; d--) if ($from.node(d).type.name === 'table') return $from.before(d)
+    return null
+  }
   const tableRect = () => {
     const { from } = editor.state.selection
     const dom = editor.view.domAtPos(from).node as HTMLElement | null
@@ -153,6 +161,21 @@ export function TableMenu({ editor }: { editor: Editor }) {
           onClick={run((c) => c.updateAttributes('table', { numbered: numbered ? null : true }))}
         >
           <ListOrdered size={15} />
+        </button>
+        <button
+          type="button"
+          className={`icon-btn${fixedColumns ? ' active' : ''}`}
+          title={fixedColumns ? _t('Fixed column widths: resizing a column makes the table wider or narrower. Click to fit the columns to the page again.') : _t('Fixed column widths: resizing a column makes the table wider or narrower instead of changing the other columns')}
+          aria-label={_t('Fixed column widths')}
+          aria-pressed={fixedColumns}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => {
+            const pos = tablePos()
+            if (pos !== null) setFixedColumns(editor.view, pos, !fixedColumns)
+            editor.commands.focus()
+          }}
+        >
+          <MoveHorizontal size={15} />
         </button>
         <span className="sep" />
         {b(_t('Delete table'), run((c) => c.deleteTable()), <Trash2 size={15} />, true)}

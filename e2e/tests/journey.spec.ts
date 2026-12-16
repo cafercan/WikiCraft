@@ -209,6 +209,77 @@ test('lists go into every selected table cell', async ({ browser }) => {
   await ctx.close()
 })
 
+test('with fixed column widths, resizing a column resizes the table', async ({ browser }) => {
+  const ctx = await browser.newContext({ storageState: ownerState })
+  const page = await ctx.newPage()
+  await page.goto('/spaces/PRODUCT')
+  const id = await page.evaluate(async () => {
+    const r = await fetch('/api/pages', { method: 'POST', headers: { 'content-type': 'application/json', 'x-wikicraft': '1' }, body: JSON.stringify({ spaceKey: 'PRODUCT', title: 'Releases' }) })
+    return (await r.json()).id as string
+  })
+  await page.goto(`/pages/${id}`)
+  const editor = page.locator('.ProseMirror[contenteditable="true"]')
+  await expect(editor).toBeVisible({ timeout: 20_000 })
+  await editor.click()
+  await page.keyboard.type('/table', { delay: 30 })
+  await page.keyboard.press('Enter')
+  const table = editor.locator('table')
+  const wrapper = editor.locator('.tableWrapper')
+  const head = (col: number) => table.locator('tr').first().locator('th').nth(col)
+  const width = async (l: Locator) => (await l.boundingBox())!.width
+  /** drags the right border of a column of the header row */
+  const drag = async (col: number, dx: number) => {
+    const box = (await head(col).boundingBox())!
+    await page.mouse.move(box.x + box.width - 2, box.y + box.height / 2)
+    await expect(editor.locator('.column-resize-handle').first()).toBeVisible()
+    await page.mouse.down()
+    await page.mouse.move(box.x + box.width - 2 + dx, box.y + box.height / 2, { steps: 8 })
+    await page.mouse.up()
+  }
+  const page0 = await width(wrapper)
+  // by default the table fills the page: narrowing a column widens the others
+  expect(Math.abs((await width(table)) - page0)).toBeLessThan(3)
+  const first = await width(head(0))
+  await drag(0, -40)
+  await expect.poll(() => width(head(0))).toBeLessThan(first - 30)
+  expect(Math.abs((await width(table)) - page0)).toBeLessThan(3)
+
+  const fixed = page.locator('.table-menu').getByRole('button', { name: 'Fixed column widths' })
+  await fixed.click()
+  await expect(fixed).toHaveAttribute('aria-pressed', 'true')
+  const [a, b, c] = [await width(head(0)), await width(head(1)), await width(head(2))]
+  await drag(0, -60)
+  await expect.poll(() => width(head(0))).toBeLessThan(a - 50)
+  expect(Math.abs((await width(head(1))) - b)).toBeLessThan(3)
+  expect(Math.abs((await width(head(2))) - c)).toBeLessThan(3)
+  expect(await width(table)).toBeLessThan(page0 - 50)
+
+  // wider than the page: the table scrolls sideways
+  await drag(2, 400)
+  await expect.poll(() => wrapper.evaluate((w) => w.scrollWidth - w.clientWidth)).toBeGreaterThan(200)
+  // a new column gets a width of its own, the others keep theirs
+  const before = await width(table)
+  await head(2).click()
+  await page.locator('.table-menu').getByRole('button', { name: 'Insert column right' }).click()
+  await expect(table.locator('tr').first().locator('th')).toHaveCount(4)
+  await expect.poll(() => width(table)).toBeGreaterThan(before + 20)
+
+  // the widths are kept with the page
+  const widths = await table.locator('tr').first().locator('th').evaluateAll((cells) => cells.map((c) => Math.round(c.getBoundingClientRect().width)))
+  await page.waitForTimeout(3000)
+  await page.reload()
+  await expect(page.locator('.ProseMirror table')).toBeVisible({ timeout: 20_000 })
+  await expect
+    .poll(() => page.locator('.ProseMirror table tr').first().locator('th').evaluateAll((cells) => cells.map((c) => Math.round(c.getBoundingClientRect().width))))
+    .toEqual(widths)
+
+  // off: the columns share the page again
+  await page.locator('.ProseMirror[contenteditable="true"] th').first().click()
+  await page.locator('.table-menu').getByRole('button', { name: 'Fixed column widths' }).click()
+  await expect.poll(async () => Math.abs((await width(page.locator('.ProseMirror table'))) - page0)).toBeLessThan(3)
+  await ctx.close()
+})
+
 test('whiteboards open directly from Create and the page tree', async ({ browser }) => {
   const ctx = await browser.newContext({ storageState: ownerState })
   const page = await ctx.newPage()

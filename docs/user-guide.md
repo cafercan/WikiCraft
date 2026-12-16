@@ -122,7 +122,12 @@ history, copies and exports. Unrevealed drafts are not included in WikiCraft bac
 seven days without draft changes.
 
 Tables have a toolbar for rows, columns, header rows, merged cells, cell colours, sorting and the
-width (normal, wide, full). People who only read a page sort a table by clicking a header cell
+width (normal, wide, full). To change a column's width while editing, drag the border on its right.
+A table fills the width of the page, so a column made narrower gives its space to the other
+columns. With **Fixed column widths** (the ↔ button in the table's toolbar) every column keeps its
+width instead: making one narrower or wider makes the whole table narrower or wider, and a table
+wider than the page scrolls sideways. Turning the option off lets the columns share the page
+width again. People who only read a page sort a table by clicking a header cell
 (again for the reverse order, a third time for the order as written); the page stays as it is.
 With several cells selected (drag across them), the list buttons and shortcuts put a list into
 each of them.

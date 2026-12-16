@@ -18,8 +18,10 @@ import Superscript from '@tiptap/extension-superscript'
 import { common, createLowlight } from 'lowlight'
 import type { Node as PMNode } from '@tiptap/pm/model'
 import type { EditorView } from '@tiptap/pm/view'
+import { columnResizing, columnResizingPluginKey } from '@tiptap/pm/tables'
 import { Indent } from './Indent'
 import { CellLists } from './CellLists'
+import { fixedColumnsPlugin } from './FixedColumns'
 import { AttachmentNode, Anchor, Callout, ChildPages, Column, Columns, CommentMark, DateNode, DecisionItem, DecisionList, Embed, Emoticon, Excerpt, Include, InstructionalText, Issue, Macro, Status, Toc } from './nodes'
 import { CodeBlock } from './CodeBlock'
 import { ImageView } from './ImageView'
@@ -175,7 +177,23 @@ const LayoutTable = Table.extend({
         parseHTML: (el: HTMLElement) => (el.getAttribute('data-numbered') === 'true' || el.getAttribute('data-number-column') === 'true' ? true : null),
         renderHTML: (attrs: Record<string, unknown>) => (attrs.numbered ? { 'data-numbered': 'true' } : {}),
       },
+      /** every column keeps its width: resizing one grows or shrinks the table (see FixedColumns.ts) */
+      fixedColumns: {
+        default: null,
+        parseHTML: (el: HTMLElement) => (el.getAttribute('data-fixed-columns') === 'true' ? true : null),
+        renderHTML: (attrs: Record<string, unknown>) => (attrs.fixedColumns ? { 'data-fixed-columns': 'true' } : {}),
+      },
     }
+  },
+  addProseMirrorPlugins() {
+    const plugins = this.parent?.() ?? []
+    // Tiptap adds column resizing only to an editor that is editable when it is made; the page
+    // editor becomes editable later (when it is synced), so borders couldn't be dragged. The
+    // plugin does nothing itself while the editor isn't editable.
+    const resizing = plugins.some((p) => (p as unknown as { key: string }).key === (columnResizingPluginKey as unknown as { key: string }).key)
+    const { handleWidth, cellMinWidth, lastColumnResizable } = this.options
+    const extra = resizing ? [] : [columnResizing({ handleWidth, cellMinWidth, defaultCellMinWidth: cellMinWidth, View: null, lastColumnResizable })]
+    return [...extra, ...plugins, fixedColumnsPlugin()]
   },
 }).configure({ resizable: true, View: LayoutTableView })
 
