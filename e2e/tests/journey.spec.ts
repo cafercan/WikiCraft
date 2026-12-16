@@ -1233,7 +1233,8 @@ test('a template asks for its variables before creating the page', async ({ brow
 async function drawioStandIn(ctx: BrowserContext, label: string) {
   const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg=='
   await ctx.route('https://embed.diagrams.net/**', (route) =>
-    route.fulfill({
+    // like the real one: a referrer from an address with a port (this wiki's) gets a 403 (issue #16)
+    route.fulfill(/^https?:\/\/[^/]+:\d+/.test(route.request().headers()['referer'] ?? '') ? { status: 403, contentType: 'text/plain', body: 'Forbidden' } : {
       contentType: 'text/html',
       body: `<!doctype html><script>
         const send = (m) => parent.postMessage(JSON.stringify(m), '*')

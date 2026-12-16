@@ -114,6 +114,8 @@ export default function DrawioEditor({
         ref={frame}
         title={t('draw.io diagram editor')}
         src={`${url}/?${params}`}
+        // diagrams.net (Cloudflare) answers 403 when the referrer is a wiki on a non-standard port (issue #16)
+        referrerPolicy="no-referrer"
         sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals allow-forms"
       />
     </div>,
