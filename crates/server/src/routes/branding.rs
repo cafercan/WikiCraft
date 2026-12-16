@@ -8,6 +8,7 @@ use axum::body::Bytes;
 use axum::extract::{Multipart, Query, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Redirect, Response};
+use base64::Engine;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -251,8 +252,32 @@ pub async fn favicon(State(state): State<AppState>, MaybeUser(user): MaybeUser, 
 
 /// The browser tab loads the workspace image directly, even before the web app starts.
 pub async fn favicon_image(State(state): State<AppState>, MaybeUser(user): MaybeUser, Query(query): Query<FaviconQuery>) -> ApiResult<Response> {
-    let cache = if query.v.is_some() { "private, max-age=86400" } else { "private, max-age=300" };
-    render_favicon(&state, user.as_ref(), cache).await
+    render_favicon(&state, user.as_ref(), query.cache_control()).await
+}
+
+/// `/favicon.svg` and its older alias `/workspace-favicon.svg` serve the same workspace icon.
+pub async fn favicon_svg(State(state): State<AppState>, MaybeUser(user): MaybeUser, Query(query): Query<FaviconQuery>) -> ApiResult<Response> {
+    let Some(png) = load_favicon_png(&state, user.as_ref()).await? else {
+        return Ok(([(header::CONTENT_TYPE, "image/svg+xml"), (header::CACHE_CONTROL, "private, no-cache")], include_str!("../../assets/default-favicon.svg"))
+            .into_response());
+    };
+    let encoded = base64::engine::general_purpose::STANDARD.encode(png);
+    // Only a server-encoded raster image is embedded, never uploaded SVG markup.
+    let svg = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64"><image width="64" height="64" href="data:image/png;base64,{encoded}" /></svg>"#
+    );
+    Ok(([(header::CONTENT_TYPE, "image/svg+xml"), (header::CACHE_CONTROL, query.cache_control()), (header::X_CONTENT_TYPE_OPTIONS, "nosniff")], svg)
+        .into_response())
+}
+
+/// Browsers can request `/favicon.ico` without consulting the HTML icon links.
+pub async fn favicon_ico(State(state): State<AppState>, MaybeUser(user): MaybeUser) -> ApiResult<Response> {
+    use image::codecs::ico::{IcoEncoder, IcoFrame};
+    let Some(png) = load_favicon_png(&state, user.as_ref()).await? else { return Ok(default_favicon()) };
+    let frame = IcoFrame::with_encoded(png, 64, 64, image::ExtendedColorType::Rgba8).map_err(anyhow::Error::from)?;
+    let mut ico = Vec::new();
+    IcoEncoder::new(&mut ico).encode_images(&[frame]).map_err(anyhow::Error::from)?;
+    Ok(([(header::CONTENT_TYPE, "image/x-icon"), (header::CACHE_CONTROL, "private, no-cache")], ico).into_response())
 }
 
 fn default_favicon() -> Response {
@@ -260,13 +285,7 @@ fn default_favicon() -> Response {
 }
 
 async fn render_favicon(state: &AppState, user: Option<&User>, cache: &'static str) -> ApiResult<Response> {
-    let data = match logo_data(state, user).await {
-        Ok((_, data)) => data,
-        Err(ApiError::NotFound(_)) => return Ok(default_favicon()),
-        Err(err) => return Err(err),
-    };
-    let png = tokio::task::spawn_blocking(move || favicon_png(&data)).await.map_err(|err| ApiError::Internal(err.into()))?;
-    Ok(match png {
+    Ok(match load_favicon_png(state, user).await? {
         Some(data) => {
             ([(header::CONTENT_TYPE, "image/png"), (header::CACHE_CONTROL, cache), (header::X_CONTENT_TYPE_OPTIONS, "nosniff")], data).into_response()
         }
@@ -274,9 +293,26 @@ async fn render_favicon(state: &AppState, user: Option<&User>, cache: &'static s
     })
 }
 
+async fn load_favicon_png(state: &AppState, user: Option<&User>) -> ApiResult<Option<Vec<u8>>> {
+    let data = match logo_data(state, user).await {
+        Ok((_, data)) => data,
+        Err(ApiError::NotFound(_)) => return Ok(None),
+        Err(err) => return Err(err),
+    };
+    // A configured but unreadable logo must not silently turn back into the product mark.
+    let png = tokio::task::spawn_blocking(move || favicon_png(&data)).await.map_err(|err| ApiError::Internal(err.into()))?;
+    png.map(Some).ok_or(ApiError::NotFound("logo"))
+}
+
 #[derive(Deserialize)]
 pub struct FaviconQuery {
     v: Option<String>,
+}
+
+impl FaviconQuery {
+    fn cache_control(&self) -> &'static str {
+        if self.v.is_some() { "private, max-age=86400" } else { "private, no-cache" }
+    }
 }
 
 fn favicon_png(data: &[u8]) -> Option<Vec<u8>> {

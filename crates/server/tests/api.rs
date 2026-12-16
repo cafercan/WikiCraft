@@ -307,13 +307,13 @@ async fn web_app_and_security_headers() {
         return;
     }
     assert_eq!(r.status(), 200);
-    assert_eq!(r.headers()["cache-control"], "no-cache");
+    assert_eq!(r.headers()["cache-control"], "no-store");
     assert!(r.headers()["content-type"].to_str().unwrap().starts_with("text/html"));
-    let etag = r.headers()["etag"].to_str().unwrap().to_string();
+    assert!(!r.headers().contains_key("etag"));
     let html = r.text().await.unwrap();
     assert!(html.contains("<div id=\"root\">"), "{html}");
-    let again = http.get(format!("{base}/")).header("if-none-match", &etag).send().await.unwrap();
-    assert_eq!(again.status(), 304);
+    let again = http.get(format!("{base}/")).header("if-none-match", "\"previous-shell\"").send().await.unwrap();
+    assert_eq!(again.status(), 200);
     // the hashed bundle is cached for good; a stale asset name is a 404, not the app
     let script = html.split("src=\"").nth(1).and_then(|s| s.split('"').next()).expect("script tag");
     let r = http.get(format!("{base}{script}")).send().await.unwrap();

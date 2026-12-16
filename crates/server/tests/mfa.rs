@@ -217,6 +217,7 @@ async fn required_two_factor() {
     assert!(err["message"].as_str().unwrap().contains("two-factor"));
     let (_, me) = app.get(&owner, "/me").await;
     assert_eq!(me["mustSetUpTwoFactor"], true);
+    assert_eq!(owner.get(format!("{}/favicon.svg", app.base)).send().await.unwrap().status(), 200);
     assert_eq!(app.get(&member, "/spaces").await.0, 200);
     enrol(&app, &owner).await;
     assert_eq!(app.get(&owner, "/spaces").await.0, 200);

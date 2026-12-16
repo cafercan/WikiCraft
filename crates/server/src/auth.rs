@@ -146,6 +146,9 @@ fn allowed_before_enrollment(method: &Method, path: &str) -> bool {
     let p = p.strip_prefix("/api/v1").or_else(|| p.strip_prefix("/api")).unwrap_or(p);
     matches!(p, "/me" | "/features" | "/auth/logout" | "/me/mfa" | "/me/mfa/setup" | "/me/mfa/enable" | "/me/passkeys" | "/me/passkeys/options")
         || (method == Method::GET && matches!(p, "/setup" | "/me/sessions"))
+        // These public images are also used by the enrollment screen and its browser tab.
+        || ((method == Method::GET || method == Method::HEAD)
+            && matches!(p, "/workspace/logo" | "/workspace/favicon" | "/favicon.svg" | "/favicon.png" | "/favicon.ico" | "/workspace-favicon.svg" | "/apple-touch-icon.png" | "/apple-touch-icon-precomposed.png"))
 }
 
 async fn user_from_session(state: &AppState, token: &str) -> Result<Option<(User, bool)>, ApiError> {
