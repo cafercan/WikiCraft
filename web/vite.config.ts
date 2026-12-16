@@ -18,7 +18,6 @@ export default defineConfig({
       '/favicon.svg': { target: backend, changeOrigin: false },
       '/favicon.ico': { target: backend, changeOrigin: false },
       '/apple-touch-icon': { target: backend, changeOrigin: false },
-      '/workspace-favicon.svg': { target: backend, changeOrigin: false },
     },
   },
   build: {

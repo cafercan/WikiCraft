@@ -105,10 +105,9 @@ function render() {
 export function applyFavicon(logoVersion: string | null | undefined) {
   if (logoVersion === undefined) return
   const version = logoVersion ? `?v=${encodeURIComponent(logoVersion)}` : ''
-  const png = `/favicon.png${version}`
-  const svg = `/favicon.svg${version}`
   for (const link of document.querySelectorAll<HTMLLinkElement>('link[rel="icon"], link[rel="apple-touch-icon"]')) {
-    const href = link.type === 'image/svg+xml' ? svg : png
+    const path = link.rel === 'apple-touch-icon' ? '/apple-touch-icon.png' : link.type === 'image/svg+xml' ? '/favicon.svg' : '/favicon.png'
+    const href = `${path}${version}`
     if (link.getAttribute('href') !== href) link.setAttribute('href', href)
   }
 }

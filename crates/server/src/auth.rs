@@ -148,7 +148,7 @@ fn allowed_before_enrollment(method: &Method, path: &str) -> bool {
         || (method == Method::GET && matches!(p, "/setup" | "/me/sessions"))
         // These public images are also used by the enrollment screen and its browser tab.
         || ((method == Method::GET || method == Method::HEAD)
-            && matches!(p, "/workspace/logo" | "/workspace/favicon" | "/favicon.svg" | "/favicon.png" | "/favicon.ico" | "/workspace-favicon.svg" | "/apple-touch-icon.png" | "/apple-touch-icon-precomposed.png"))
+            && matches!(p, "/workspace/logo" | "/workspace/favicon" | "/favicon.svg" | "/favicon.png" | "/favicon.ico" | "/apple-touch-icon.png" | "/apple-touch-icon-precomposed.png"))
 }
 
 async fn user_from_session(state: &AppState, token: &str) -> Result<Option<(User, bool)>, ApiError> {

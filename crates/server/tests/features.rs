@@ -890,10 +890,12 @@ async fn workspace_name_and_logo() {
     assert_eq!(r.status(), 307);
     let versioned = r.headers()["location"].to_str().unwrap().to_string();
     assert_eq!(versioned, format!("/api/workspace/favicon?v={}", me["workspace"]["logoVersion"].as_str().unwrap()));
-    // An unreadable configured logo must not return the built-in mark.
-    assert_eq!(favicon(&versioned["/api".len()..]).await.unwrap().status(), 404);
+    // a logo that doesn't decode falls back to the built-in mark
+    assert_eq!(favicon(&versioned["/api".len()..]).await.unwrap().headers()["location"], "/favicon.svg");
     let browser_icon = |query: &str| no_redirect.get(format!("{}/favicon.png{query}", app.base)).send();
-    assert_eq!(browser_icon("").await.unwrap().status(), 404);
+    assert_eq!(browser_icon("").await.unwrap().headers()["location"], "/favicon.svg");
+    let r = no_redirect.get(format!("{}/favicon.svg", app.base)).send().await.unwrap().error_for_status().unwrap();
+    assert_eq!(r.text().await.unwrap(), include_str!("../assets/default-favicon.svg"));
     // a real (wide) logo becomes a centred 64×64 PNG
     let mut wide = std::io::Cursor::new(Vec::new());
     image::RgbaImage::from_pixel(200, 100, image::Rgba([255, 0, 0, 255])).write_to(&mut wide, image::ImageFormat::Png).unwrap();
@@ -922,15 +924,26 @@ async fn workspace_name_and_logo() {
     assert_eq!(svg.headers()["content-type"], "image/svg+xml");
     assert_eq!(svg.headers()["x-content-type-options"], "nosniff");
     let svg = svg.text().await.unwrap();
-    for path in ["/favicon.svg", "/workspace-favicon.svg"] {
-        let legacy = no_redirect.get(format!("{}{path}", app.base)).send().await.unwrap().error_for_status().unwrap();
-        assert_eq!(legacy.headers()["cache-control"], "private, no-cache");
-        assert_eq!(legacy.text().await.unwrap(), svg);
+    let unversioned = no_redirect.get(format!("{}/favicon.svg", app.base)).send().await.unwrap().error_for_status().unwrap();
+    assert_eq!(unversioned.headers()["cache-control"], "private, no-cache");
+    // revalidation answers 304 instead of rendering again
+    let etag = unversioned.headers()["etag"].to_str().unwrap().to_string();
+    assert_eq!(unversioned.text().await.unwrap(), svg);
+    for path in ["/favicon.svg", "/favicon.png", "/favicon.ico"] {
+        let r = no_redirect.get(format!("{}{path}", app.base)).header("if-none-match", &etag).send().await.unwrap();
+        assert_eq!(r.status(), 304, "{path}");
     }
-    for (path, kind) in [("/favicon.ico", "image/x-icon"), ("/apple-touch-icon.png", "image/png"), ("/apple-touch-icon-precomposed.png", "image/png")] {
-        let legacy = no_redirect.get(format!("{}{path}", app.base)).send().await.unwrap().error_for_status().unwrap();
-        assert_eq!(legacy.headers()["content-type"], kind);
-        assert_eq!(image::load_from_memory(&legacy.bytes().await.unwrap()).unwrap().into_rgba8(), icon);
+    let ico = no_redirect.get(format!("{}/favicon.ico", app.base)).send().await.unwrap().error_for_status().unwrap();
+    assert_eq!(ico.headers()["content-type"], "image/x-icon");
+    assert_eq!(image::load_from_memory(&ico.bytes().await.unwrap()).unwrap().into_rgba8(), icon);
+    // iOS gets a larger, opaque icon
+    for path in ["/apple-touch-icon.png", "/apple-touch-icon-precomposed.png"] {
+        let r = no_redirect.get(format!("{}{path}", app.base)).send().await.unwrap().error_for_status().unwrap();
+        assert_eq!(r.headers()["content-type"], "image/png");
+        let touch = image::load_from_memory(&r.bytes().await.unwrap()).unwrap().into_rgba8();
+        assert_eq!(touch.dimensions(), (180, 180));
+        assert_eq!(touch.get_pixel(90, 2).0, [255, 255, 255, 255], "white padding in {path}");
+        assert_eq!(touch.get_pixel(90, 90).0, [255, 0, 0, 255]);
     }
     let encoded = svg.split_once("data:image/png;base64,").unwrap().1.split('"').next().unwrap();
     assert_eq!(base64::engine::general_purpose::STANDARD.decode(encoded).unwrap(), r.bytes().await.unwrap().as_ref());
@@ -941,7 +954,9 @@ async fn workspace_name_and_logo() {
         let r = no_redirect.get(format!("{}{path}", app.base)).send().await.unwrap().error_for_status().unwrap();
         assert_eq!(r.headers()["cache-control"], "no-store");
         let html = r.text().await.unwrap();
-        assert!(html.contains(&format!(r#"<link rel="apple-touch-icon" href="{png_url}" sizes="64x64" />"#)));
+        let touch_link =
+            format!(r#"<link rel="apple-touch-icon" href="/apple-touch-icon.png?v={}" sizes="180x180" />"#, me["workspace"]["logoVersion"].as_str().unwrap());
+        assert!(html.contains(&touch_link), "missing touch icon in {path}");
         let png = html.find(&png_link).unwrap_or_else(|| panic!("missing PNG fallback in {path}"));
         let svg = html.find(&svg_link).unwrap_or_else(|| panic!("missing SVG favicon in {path}"));
         assert!(png < svg, "SVG should be declared last in {path}");
@@ -954,8 +969,19 @@ async fn workspace_name_and_logo() {
     let html = no_redirect.get(&app.base).send().await.unwrap().error_for_status().unwrap().text().await.unwrap();
     assert!(html.contains(r#"<link rel="icon" href="/favicon.png" type="image/png" sizes="64x64" />"#));
     assert!(html.contains(r#"<link rel="icon" href="/favicon.svg" type="image/svg+xml" sizes="any" />"#));
+    assert!(html.contains(r#"<link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180" />"#));
     let fallback = no_redirect.get(format!("{}{svg_url}", app.base)).send().await.unwrap().error_for_status().unwrap();
+    assert_eq!(fallback.headers()["x-content-type-options"], "nosniff");
     assert_eq!(fallback.text().await.unwrap(), include_str!("../assets/default-favicon.svg"));
+    // the built-in mark, rasterised where SVG can't be used
+    let ico = no_redirect.get(format!("{}/favicon.ico", app.base)).send().await.unwrap().error_for_status().unwrap();
+    let ico = image::load_from_memory(&ico.bytes().await.unwrap()).unwrap().into_rgba8();
+    assert_eq!(ico.dimensions(), (64, 64));
+    assert!(ico.pixels().any(|p| p[3] > 0), "the ICO shows the mark");
+    let touch = no_redirect.get(format!("{}/apple-touch-icon.png", app.base)).send().await.unwrap().error_for_status().unwrap();
+    let touch = image::load_from_memory(&touch.bytes().await.unwrap()).unwrap().into_rgba8();
+    assert_eq!(touch.dimensions(), (180, 180));
+    assert!(touch.pixels().all(|p| p[3] == 255), "the touch icon is opaque");
 }
 
 #[tokio::test]

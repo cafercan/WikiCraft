@@ -76,15 +76,14 @@ async fn render_index(db: &PgPool, html: &[u8]) -> Response {
             None
         })
         .flatten();
-    let (png, svg) = match version {
-        Some(v) if !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()) => (format!("/favicon.png?v={v}"), format!("/favicon.svg?v={v}")),
-        _ => ("/favicon.png".into(), "/favicon.svg".into()),
+    let query = match version {
+        Some(v) if !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()) => format!("?v={v}"),
+        _ => String::new(),
     };
-    let html = String::from_utf8_lossy(html).replace(r#"href="/favicon.png""#, &format!(r#"href="{png}""#)).replacen(
-        r#"href="/favicon.svg""#,
-        &format!(r#"href="{svg}""#),
-        1,
-    );
+    let mut html = String::from_utf8_lossy(html).into_owned();
+    for icon in ["/favicon.png", "/favicon.svg", "/apple-touch-icon.png"] {
+        html = html.replacen(&format!(r#"href="{icon}""#), &format!(r#"href="{icon}{query}""#), 1);
+    }
     ([(header::CACHE_CONTROL, "no-store")], axum::response::Html(html)).into_response()
 }
 
