@@ -2101,6 +2101,7 @@
  "Whole page": "Page entière",
  "Why do you need access? (optional)": "Pourquoi avez-vous besoin d’un accès ? (facultatif)",
  "Wide": "Large",
+ "WikiCraft {version}, build {build}": "WikiCraft {version}, build {build}",
  "WikiCraft has a built-in": "WikiCraft intègre un serveur",
  "WikiCraft hides local two-factor authentication and passkeys for everyone. Existing factors are kept and can be used again when re-enabled.": "WikiCraft masque son authentification à deux facteurs et ses clés d’accès pour tout le monde. Les facteurs existants sont conservés et pourront être réutilisés après la réactivation.",
  "WikiCraft mark": "Logo WikiCraft",

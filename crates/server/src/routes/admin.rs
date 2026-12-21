@@ -82,6 +82,8 @@ pub async fn system(State(state): State<AppState>, CurrentUser(user): CurrentUse
     let retrieval = crate::embeddings::status(&state).await.unwrap_or(Value::Null);
     Ok(Json(json!({
         "version": env!("CARGO_PKG_VERSION"),
+        // the commit it was built from (crates/server/build.rs); null when unknown
+        "build": build_info(),
         "node": state.node_id,
         "cluster": state.relay.is_some(),
         "database": {
@@ -220,4 +222,13 @@ pub async fn delete_space(
     }
     crate::audit::log(&state, user.workspace_id, Some(user.id), "space.delete", Some("space"), Some(id), json!({"key": key})).await;
     Ok(axum::http::StatusCode::NO_CONTENT)
+}
+
+/// The commit the binary was built from and its date (YYYYMMDD), see `build.rs`.
+fn build_info() -> Value {
+    let (commit, date) = (env!("WIKICRAFT_COMMIT"), env!("WIKICRAFT_COMMIT_DATE"));
+    if commit.is_empty() {
+        return Value::Null;
+    }
+    json!({ "commit": commit, "date": (!date.is_empty()).then_some(date) })
 }

@@ -273,6 +273,8 @@ type Announcement = { text: string; level: 'info' | 'warning' | 'success'; id: s
 /** Admin → Overview: the banner everyone sees at the top of the wiki. */
 interface SystemState {
   version: string
+  /** the commit it was built from and its date (YYYYMMDD); null when unknown */
+  build: { commit: string; date: string | null } | null
   node: string
   cluster: boolean
   database: { version: string; sizeBytes: number; schema: number | null; connections: number; idleConnections: number }
@@ -324,7 +326,15 @@ function SystemInfo() {
   if (!s) return null
   const behind = s.search.indexed !== null && s.search.indexed < s.search.pages
   const rows: [string, React.ReactNode][] = [
-    [tr('Version'), `WikiCraft ${s.version}`],
+    [
+      tr('Version'),
+      s.build ? (
+        <>
+          {tr('WikiCraft {version}, build {build}', { version: s.version, build: s.build.date ?? s.build.commit.slice(0, 7) })}{' '}
+          (<a href={`https://github.com/ortic/WikiCraft/commit/${s.build.commit}`} target="_blank" rel="noreferrer"><code>{s.build.commit.slice(0, 7)}</code></a>)
+        </>
+      ) : `WikiCraft ${s.version}`,
+    ],
     [tr('Database'), tr('PostgreSQL {version} · {value} · schema {value2} · {value3} of {connections} connections busy', { version: s.database.version, value: formatBytes(s.database.sizeBytes), value2: s.database.schema ?? '?', value3: s.database.connections - s.database.idleConnections, connections: s.database.connections })],
     [tr('Background jobs'), `${s.jobs.queued} queued · ${s.jobs.running} running${s.jobs.failedLastDay ? ' ' + tr('· {failedLastDay} failed in the last day', { failedLastDay: s.jobs.failedLastDay }) + '' : ''}`],
     [

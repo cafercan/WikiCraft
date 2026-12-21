@@ -97,4 +97,8 @@ jobs:
     needs: [backend, frontend]
     steps:
       - uses: actions/checkout@v4
-      - run: docker build -t wikicraft:ci .
+      - run: >-
+          docker build -t wikicraft:ci
+          --build-arg WIKICRAFT_COMMIT=$(git rev-parse HEAD)
+          --build-arg WIKICRAFT_COMMIT_DATE=$(TZ=UTC git show -s --date=format-local:%Y%m%d --format=%cd)
+          .

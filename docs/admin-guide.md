@@ -28,6 +28,19 @@ export WIKICRAFT_DATA_DIR=/var/lib/wikicraft
 
 Database migrations run on startup (serialized by an advisory lock, so rolling updates are safe).
 
+**Which build runs**: Admin → Overview → System shows the version together with the build, i.e. the
+date (`20261221`) and the commit it was built from, linked on GitHub. Builds from a git checkout
+find it themselves. A Docker build has no `.git`, so pass it in:
+
+```bash
+docker build \
+  --build-arg WIKICRAFT_COMMIT=$(git rev-parse HEAD) \
+  --build-arg WIKICRAFT_COMMIT_DATE=$(TZ=UTC git show -s --date=format-local:%Y%m%d --format=%cd) \
+  -t wikicraft .
+```
+
+Without them, only the version is shown.
+
 ### Behind a reverse proxy
 
 Terminate TLS at your proxy (nginx, Traefik, Caddy, an ingress) and forward to port 8787,

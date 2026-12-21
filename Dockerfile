@@ -13,6 +13,10 @@ RUN npm run build
 FROM rust:1.96-bookworm AS server
 # SAML support (`--build-arg FEATURES=saml`, the default) links libxmlsec1 for XML signatures
 ARG FEATURES=saml
+# the commit shown in Admin → Overview (there is no .git in the build context):
+# --build-arg WIKICRAFT_COMMIT=$(git rev-parse HEAD) --build-arg WIKICRAFT_COMMIT_DATE=$(TZ=UTC git show -s --date=format-local:%Y%m%d --format=%cd)
+ARG WIKICRAFT_COMMIT=""
+ARG WIKICRAFT_COMMIT_DATE=""
 RUN if [ -n "$FEATURES" ]; then apt-get update && apt-get install -y --no-install-recommends libxml2-dev libxmlsec1-dev libclang-dev clang pkg-config && rm -rf /var/lib/apt/lists/*; fi
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
