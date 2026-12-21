@@ -349,3 +349,30 @@ async fn latest_version(app: &common::TestApp, page: &str, min: i32) -> (i32, bo
     })
     .await
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn admins_list_the_pages_open_for_editing() {
+    let app = common::spawn().await;
+    let owner = app.setup().await;
+    let (member, _) = app.user(&owner, "mia@acme.test", "member").await;
+    let (_, space) = app.post(&owner, "/spaces", json!({"key": "OPEN", "name": "Open"})).await;
+    let page = space["homePageId"].as_str().unwrap().to_string();
+    let (_, t) = app.post(&owner, "/me/tokens", json!({"name": "ws"})).await;
+    let token = t["token"].as_str().unwrap().to_string();
+    let (_, me) = app.get(&owner, "/me").await;
+
+    // only workspace admins see who edits what
+    assert_eq!(app.get(&member, "/admin/live-pages").await.0, 403);
+    let (st, list) = app.get(&owner, "/admin/live-pages").await;
+    assert_eq!((st, list.clone()), (200, json!([])), "{list}");
+
+    // two connections of one person count once
+    let _a = Peer::connect(&app.base, &page, &token).await;
+    let _b = Peer::connect(&app.base, &page, &token).await;
+    let (st, list) = app.get(&owner, "/admin/live-pages").await;
+    assert_eq!(st, 200, "{list}");
+    assert_eq!(list.as_array().unwrap().len(), 1, "{list}");
+    assert_eq!(list[0]["id"], page.as_str());
+    assert_eq!((&list[0]["spaceKey"], &list[0]["spaceName"], &list[0]["anonymous"]), (&json!("OPEN"), &json!("Open"), &json!(0)), "{list}");
+    assert_eq!(list[0]["people"], json!([{"id": me["user"]["id"], "name": me["user"]["name"]}]), "{list}");
+}

@@ -111,6 +111,8 @@ pub struct Room {
     presence: Mutex<Presence>,
     tx: broadcast::Sender<(u64, Arc<Vec<u8>>)>,
     conns: AtomicUsize,
+    /// who is connected on this replica: connection id → signed-in person (None: anonymous)
+    people: Mutex<std::collections::HashMap<u64, Option<Uuid>>>,
     dirty: AtomicBool,
     /// changed by the server itself (see [`Room::system_change`]): saved, but not an edit
     system_dirty: AtomicBool,
@@ -139,6 +141,7 @@ impl Room {
             doc: Mutex::new(doc),
             save_lock: tokio::sync::Mutex::new(()),
             presence: Mutex::new(Presence::default()),
+            people: Mutex::default(),
             tx,
             conns: AtomicUsize::new(0),
             dirty: AtomicBool::new(false),
@@ -315,6 +318,15 @@ impl Room {
         let editors = std::mem::take(&mut *self.editors_since_version.lock().expect("lock"));
         let minor = self.minor_editors.lock().expect("lock");
         !editors.is_empty() && editors.iter().all(|e| minor.contains(e))
+    }
+
+    /// The people connected on this replica (signed-in ids, deduplicated) and the anonymous connections.
+    pub fn people(&self) -> (Vec<Uuid>, usize) {
+        let people = self.people.lock().expect("people lock");
+        let mut ids: Vec<Uuid> = people.values().flatten().copied().collect();
+        ids.sort();
+        ids.dedup();
+        (ids, people.values().filter(|u| u.is_none()).count())
     }
 
     pub fn connections(&self) -> usize {
@@ -603,6 +615,7 @@ async fn handle_socket(state: AppState, socket: WebSocket, room: Arc<Room>, user
     let user_id = user.as_ref().map(|u| u.id);
     let conn_id = room.next_conn.fetch_add(1, Ordering::SeqCst);
     room.conns.fetch_add(1, Ordering::SeqCst);
+    room.people.lock().expect("people lock").insert(conn_id, user_id);
     state.metrics.ws_connections.fetch_add(1, Ordering::Relaxed);
     let (mut sink, mut stream) = socket.split();
     let (out_tx, mut out_rx) = mpsc::channel::<Vec<u8>>(256);
@@ -740,6 +753,7 @@ async fn handle_socket(state: AppState, socket: WebSocket, room: Arc<Room>, user
     }
 
     // cleanup: remove this connection's presence and tell the others
+    room.people.lock().expect("people lock").remove(&conn_id);
     let removal = room.presence.lock().expect("presence lock").remove(conn_id);
     if !removal.clients.is_empty() {
         room.publish(crate::cluster::KIND_AWARENESS, &removal.encode_v1());

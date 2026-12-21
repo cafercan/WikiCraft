@@ -23,6 +23,10 @@
   "one": "{count} page",
   "other": "{count} pages"
  },
+ "{count} pages open": {
+  "one": "{count} page open",
+  "other": "{count} pages open"
+ },
  "{count} people": {
   "one": "{count} person",
   "other": "{count} people"
@@ -42,6 +46,10 @@
  "{count} views": {
   "one": "{count} view",
   "other": "{count} views"
+ },
+ "{count} without sign-in": {
+  "one": "{count} without sign-in",
+  "other": "{count} without sign-in"
  },
  "{names} and {count} others liked this": {
   "one": "{names} and {count} other liked this",
