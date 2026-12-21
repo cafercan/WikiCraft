@@ -173,6 +173,19 @@ export default function PageView({ pageId }: { pageId?: string } = {}) {
     } catch (e) {
       setTitle(p.title)
       toast(e instanceof Error ? e.message : tr('Could not save'))
+      return
+    }
+    // A new space's home page carries the space's name: renaming it is often meant for the space (#36).
+    const s = space.data
+    if (s && s.homePageId === p.id && s.role === 'admin' && !s.personalOwnerId && s.name === p.title
+      && confirm(tr('This is the home page of the space “{space}”. Rename the space to “{title}” too?', { space: s.name, title: t }))) {
+      try {
+        await api.patch(`/spaces/${s.key}`, { name: t })
+        qc.invalidateQueries({ queryKey: ['space'] })
+        qc.invalidateQueries({ queryKey: ['spaces'] })
+      } catch (e) {
+        toast(e instanceof Error ? e.message : tr('Could not save'))
+      }
     }
   }
   const toggleFavorite = async () => {

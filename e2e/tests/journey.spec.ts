@@ -1563,6 +1563,28 @@ test('a page moves to another space from the page menu', async ({ browser }) => 
   await ctx.close()
 })
 
+test('renaming the home page offers to rename its space too (#36)', async ({ browser }) => {
+  const ctx = await browser.newContext({ storageState: ownerState })
+  const page = await ctx.newPage()
+  await page.goto('/')
+  const home = await page.evaluate(async () => {
+    const h = { 'content-type': 'application/json', 'x-wikicraft': '1' }
+    const r = await fetch('/api/spaces', { method: 'POST', headers: h, body: JSON.stringify({ key: 'APT', name: 's' }) })
+    return (await r.json()).homePageId as string
+  })
+  await page.goto(`/pages/${home}`)
+  const title = page.locator('textarea.page-title')
+  await expect(title).toBeEditable({ timeout: 20_000 })
+  page.once('dialog', (d) => d.accept())
+  await title.fill('Apartment')
+  await title.blur()
+  await expect(page.locator('.sidebar').getByText('Apartment', { exact: true }).first()).toBeVisible({ timeout: 15_000 })
+  await expect
+    .poll(async () => page.evaluate(async () => (await (await fetch('/api/spaces/APT')).json()).name), { timeout: 15_000 })
+    .toBe('Apartment')
+  await ctx.close()
+})
+
 test('a table gets numbered rows from its toolbar', async ({ browser }) => {
   const ctx = await browser.newContext({ storageState: ownerState })
   const page = await ctx.newPage()
