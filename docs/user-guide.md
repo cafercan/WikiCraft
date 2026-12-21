@@ -69,6 +69,10 @@ jump to where they are.
   tables, images and *Insert* (the same menu as `/`); hide it with the button on its right if you
   prefer a clean page, and bring it back with the button that stays in its place.
 - Select text for the formatting bar: bold, italic, code, highlight, links, or a comment.
+- The **Link** button (toolbar or formatting bar) opens a dialog to link to a *web address*
+  (also e-mail and phone), a *page* (search all spaces or one; recently viewed pages come first),
+  a *file* attached to this page (or upload one) or a *heading* on it. **Link text** is what
+  readers see instead of the address.
 - **Links while editing**: a click puts the cursor into the link and shows its address with
   buttons to *open*, *edit* or *remove* it; Ctrl/Cmd+click opens it directly. An address typed
   without `https://` (e.g. `example.com`) gets it added.

@@ -1,5 +1,5 @@
 import { t as tr } from '../i18n'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { useEditor, EditorContent, type Editor as TEditor } from '@tiptap/react'
@@ -22,7 +22,8 @@ import { contentExtensions } from './extensions'
 import { issueRef } from './nodes'
 import { EmoticonSuggest, PageLinkSuggest, SlashCommand, mentionSuggestion, slashItems } from './suggest'
 import { TableMenu } from './TableMenu'
-import { LinkMenu, withScheme } from './LinkMenu'
+import { LinkMenu } from './LinkMenu'
+import LinkDialog, { canLink } from './LinkDialog'
 import { FindBar, FindReplace, findKey } from './FindReplace'
 import { HeadingIds } from './HeadingIds'
 import { BLOCK_ID_ATTR, BlockIds, blockAt, blockHash, revealAnchor } from './BlockIds'
@@ -349,14 +350,14 @@ export default function Editor({ pageId, user, editable, onPresence, onSynced, o
     else window.open(href, '_blank', 'noopener,noreferrer')
   }
 
+  const [linkDialog, setLinkDialog] = useState(false)
   const setLink = () => {
-    if (!editor) return
-    const prev = editor.getAttributes('link').href as string | undefined
-    const url = window.prompt(tr('Link URL'), prev ?? 'https://')
-    if (url === null) return
-    if (url.trim() === '') editor.chain().focus().extendMarkRange('link').unsetLink().run()
-    else editor.chain().focus().extendMarkRange('link').setLink({ href: withScheme(url) }).run()
+    if (editor && canLink(editor)) setLinkDialog(true)
   }
+  const closeLinkDialog = useCallback(() => {
+    setLinkDialog(false)
+    editor?.commands.focus()
+  }, [editor])
 
   const addComment = () => {
     if (!editor || !synced || !onRequestComment) return
@@ -415,6 +416,7 @@ export default function Editor({ pageId, user, editable, onPresence, onSynced, o
       )}
       {editor && isEditable && <TableMenu editor={editor} />}
       {editor && isEditable && <LinkMenu editor={editor} onOpen={openHref} onEdit={setLink} />}
+      {editor && isEditable && linkDialog && <LinkDialog editor={editor} pageId={pageId} onUpload={async () => uploadFiles(pageId, (await pickFiles('')).slice(0, 1))} onClose={closeLinkDialog} />}
       {/* drag blocks (and list items) to move them; click to select the block */}
       {editor && isEditable && (
         <DragHandle editor={editor} className="drag-handle" nested onNodeChange={({ node }) => setHandleNode(node)}>
