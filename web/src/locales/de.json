@@ -83,6 +83,10 @@
   "one": "{count} Seite",
   "other": "{count} Seiten"
  },
+ "{count} pages open": {
+  "one": "{count} Seite geöffnet",
+  "other": "{count} Seiten geöffnet"
+ },
  "{count} people": {
   "one": "{count} Person",
   "other": "{count} Personen"
@@ -102,6 +106,10 @@
  "{count} views": {
   "one": "{count} Aufruf",
   "other": "{count} Aufrufe"
+ },
+ "{count} without sign-in": {
+  "one": "{count} ohne Anmeldung",
+  "other": "{count} ohne Anmeldung"
  },
  "{date} by {name}": "{date} von {name}",
  "{days} days ago": "vor {days} Tagen",
@@ -1209,6 +1217,7 @@
  "No labels in this macro.": "Keine Labels in diesem Makro.",
  "No new personal spaces": "Keine neuen persönlichen Bereiche",
  "No orphaned pages.": "Keine verwaisten Seiten.",
+ "No page is open right now.": "Gerade ist keine Seite geöffnet.",
  "No page matches.": "Keine passende Seite.",
  "No pages found.": "Keine Seiten gefunden.",
  "No pages match “{debounced}”.": "Keine Seiten passen zu „{debounced}“.",
@@ -1226,6 +1235,7 @@
  "no word forms": "ohne Wortformen",
  "nobody": "niemand",
  "Nobody": "Niemand",
+ "nobody (saving)": "niemand (wird gespeichert)",
  "Nobody matches that.": "Niemand passt dazu.",
  "None": "Keine",
  "None selected = all events.": "Keine Auswahl = alle Ereignisse.",
@@ -1287,6 +1297,7 @@
  "Open ({value})": "Offen ({value})",
  "Open [[task filter]]": "Offen",
  "Open {value} ({key})": "{value} ({key}) öffnen",
+ "Open by": "Geöffnet von",
  "Open in Jira": "In Jira öffnen",
  "Open link": "Link öffnen",
  "Open original": "Original öffnen",
@@ -1343,6 +1354,8 @@
  "Pages in this space and their properties, as a table": "Seiten in diesem Bereich und ihre Eigenschaften als Tabelle",
  "Pages keep their links: URLs with {key} redirect to {value}.": "Seiten behalten ihre Links: URLs mit {key} leiten auf {value} weiter.",
  "Pages labelled {labels}": "Seiten mit dem Label {labels}",
+ "Pages open for editing": "Zum Bearbeiten geöffnete Seiten",
+ "Pages open in the live editor on this server, and who has them open. A page stays here for a moment after the last person leaves, until its changes are saved.": "Seiten, die auf diesem Server im Live-Editor geöffnet sind, und wer sie geöffnet hat. Eine Seite bleibt hier noch kurz, nachdem die letzte Person gegangen ist, bis ihre Änderungen gespeichert sind.",
  "Pages people read most in the last 30 days show up here.": "Hier erscheinen die in den letzten 30 Tagen meistgelesenen Seiten.",
  "Pages shared with me": "Mit mir geteilte Seiten",
  "Pages that no other page links to, includes or lists among its child pages. Readers find them only through the page tree or search.": "Seiten, auf die keine andere Seite verlinkt, die keine einbindet und keine unter ihren Unterseiten auflistet. Leser finden sie nur über den Seitenbaum oder die Suche.",

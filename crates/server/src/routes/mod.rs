@@ -250,6 +250,7 @@ pub fn router(state: AppState) -> Router {
         .route("/admin/audit", get(admin::audit))
         .route("/admin/stats", get(admin::stats))
         .route("/admin/system", get(admin::system))
+        .route("/admin/live-pages", get(admin::live_pages))
         .route("/admin/reindex", post(admin::reindex))
         .route("/health", get(admin::health))
         .route("/openapi.yaml", get(openapi::spec))

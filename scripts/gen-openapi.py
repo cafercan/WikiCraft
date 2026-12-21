@@ -311,6 +311,7 @@ op("/jobs/{id}/download", "get", "Import & export", "Download an export archive 
 # admin
 op("/admin/audit", "get", "Admin", "Audit log", query=[q("before", "id cursor", num), q("action", "action prefix")])
 op("/admin/stats", "get", "Admin", "Workspace statistics")
+op("/admin/live-pages", "get", "Admin", "Pages open in the live editor on this server, with the people connected to each (id, title, kind, spaceKey, spaceName, people: [{id, name}], anonymous: connections without sign-in)", res=resp(anyobj))
 op("/admin/system", "get", "Admin", "System state: version, database (version, size, schema, connections), job queue, search index, retrieval passages and embeddings, AI model (provider, model, whether it runs in your own network), mail, file storage, sign-in providers, cluster", res=resp(anyobj))
 op("/admin/reindex", "post", "Admin", "Rebuild the search index")
 op("/admin/spaces", "get", "Admin", "All spaces incl. archived, with size and activity")

@@ -62,6 +62,34 @@ pub async fn stats(State(state): State<AppState>, CurrentUser(user): CurrentUser
     })))
 }
 
+/// `GET /api/admin/live-pages`: the pages open in the live editor on this server (issue #35),
+/// with the people connected to each. Other replicas of a cluster keep their own sessions.
+pub async fn live_pages(State(state): State<AppState>, CurrentUser(user): CurrentUser) -> ApiResult<Json<Value>> {
+    require_admin(&user)?;
+    let rooms: Vec<_> = state.rooms.all().into_iter().map(|r| (r.page_id, r.people())).collect();
+    let ids: Vec<Uuid> = rooms.iter().map(|(id, _)| *id).collect();
+    let pages: Vec<(Uuid, String, String, String, String)> = sqlx::query_as(
+        "SELECT p.id, p.title, p.kind, s.key, s.name FROM pages p JOIN spaces s ON s.id = p.space_id WHERE p.id = ANY($1) AND p.workspace_id = $2",
+    )
+    .bind(&ids)
+    .bind(user.workspace_id)
+    .fetch_all(&state.db)
+    .await?;
+    let people: Vec<Uuid> = rooms.iter().flat_map(|(_, (p, _))| p.iter().copied()).collect();
+    let names: std::collections::HashMap<Uuid, String> =
+        sqlx::query_as::<_, (Uuid, String)>("SELECT id, name FROM users WHERE id = ANY($1)").bind(&people).fetch_all(&state.db).await?.into_iter().collect();
+    let mut out: Vec<Value> = pages
+        .into_iter()
+        .filter_map(|(id, title, kind, space_key, space_name)| {
+            let (people, anonymous) = &rooms.iter().find(|(r, _)| *r == id)?.1;
+            let people: Vec<Value> = people.iter().filter_map(|u| Some(json!({ "id": u, "name": names.get(u)? }))).collect();
+            Some(json!({ "id": id, "title": title, "kind": kind, "spaceKey": space_key, "spaceName": space_name, "people": people, "anonymous": anonymous }))
+        })
+        .collect();
+    out.sort_by_key(|p| (p["spaceName"].as_str().map(str::to_lowercase), p["title"].as_str().map(str::to_lowercase)));
+    Ok(Json(json!(out)))
+}
+
 /// `GET /api/admin/system`: version, database, job queue, search index, AI model, mail,
 /// storage and cluster state, for the admin overview.
 pub async fn system(State(state): State<AppState>, CurrentUser(user): CurrentUser) -> ApiResult<Json<Value>> {

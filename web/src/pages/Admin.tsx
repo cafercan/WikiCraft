@@ -8,6 +8,7 @@ import { rememberUpload, uploadInParts, type UploadState } from '../upload'
 import { Avatar, Modal, Spinner, useMe, useToast, type Features } from '../ui'
 import AdminWebhooks from './AdminWebhooks'
 import AdminSpaces from './AdminSpaces'
+import AdminLivePages from './AdminLivePages'
 import { TemplateList } from '../components/TemplateManager'
 
 export default function Admin() {
@@ -44,6 +45,7 @@ export default function Admin() {
         <Route path="import" element={<ImportAdmin />} />
         <Route path="webhooks" element={<AdminWebhooks />} />
         <Route path="audit" element={<Audit />} />
+        <Route path="live" element={<AdminLivePages />} />
         <Route path="*" element={<Navigate to="/admin" replace />} />
       </Routes>
     </div>
@@ -54,7 +56,7 @@ function Overview() {
   const toast = useToast()
   const stats = useQuery({ queryKey: ['admin-stats'], queryFn: () => api.get<Record<string, number>>('/admin/stats') })
   const s = stats.data
-  const items: [string, string][] = s
+  const items: [string, string, string?][] = s
     ? [
         [tr('Active users'), String(s.users)],
         [tr('Imported authors (placeholders)'), String(s.placeholderUsers)],
@@ -64,17 +66,17 @@ function Overview() {
         [tr('Comments'), String(s.comments)],
         [tr('Attachments'), String(s.attachments)],
         [tr('Storage'), formatBytes(s.storageBytes)],
-        [tr('Live editing sessions'), String(s.liveRooms)],
+        [tr('Live editing sessions'), String(s.liveRooms), '/admin/live'],
       ]
     : []
   return (
     <div>
       {stats.isLoading && <Spinner />}
       <div className="grid-cards">
-        {items.map(([k, v]) => (
+        {items.map(([k, v, to]) => (
           <div key={k} className="stat">
             <div className="v">{v}</div>
-            <div className="k">{k}</div>
+            <div className="k">{to ? <Link to={to}>{k}</Link> : k}</div>
           </div>
         ))}
       </div>
@@ -348,7 +350,7 @@ function SystemInfo() {
     [tr('Virus scanning'), s.virusScan?.enabled ? `ClamAV${s.virusScan.failOpen ? ' ' + tr('(files pass when it is down)') + '' : ''}` : tr('off (WIKICRAFT_CLAMAV not set)')],
     [tr('Sign-in'), s.signIn.length ? `passwords and ${s.signIn.map((p) => `${p.name} (${p.kind})`).join(', ')}` : 'passwords'],
     [tr('Replicas'), s.cluster ? tr('clustered (this node {value})', { value: s.node.slice(0, 8) }) : 'single server'],
-    [tr('Live editing'), `${s.liveRooms} ${s.liveRooms === 1 ? 'page' : 'pages'} open`],
+    [tr('Live editing'), <Link to="/admin/live">{tr('{count} pages open', { count: s.liveRooms })}</Link>],
   ]
   return (
     <div className="card" style={{ marginTop: 24, maxWidth: 720 }}>

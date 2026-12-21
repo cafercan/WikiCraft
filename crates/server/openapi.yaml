@@ -6973,6 +6973,25 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /admin/live-pages:
+    get:
+      tags:
+      - Admin
+      summary: 'Pages open in the live editor on this server, with the people connected to each (id, title, kind, spaceKey,
+        spaceName, people: [{id, name}], anonymous: connections without sign-in)'
+      operationId: get_admin_live_pages
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: *id006
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /admin/system:
     get:
       tags:

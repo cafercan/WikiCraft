@@ -92,6 +92,9 @@ else is configured afterwards:
   imports; Confluence imports and backup restores by admins aren't limited.
 - *Administration → Overview → System*: the version, database, background jobs, search index
   (pages indexed of all pages), e-mail, file storage, sign-in providers and cluster mode.
+- *Administration → Overview → Live editing*: links to the pages open in the live editor right
+  now and who has them open (signed-in people by name, public-link visitors as a count). With
+  several replicas, each lists the sessions it serves.
 - *Administration → Users / Groups*: people and groups.
 - *Administration → Import*: Confluence, Word, Markdown, HTML, Notion and Obsidian imports (a Word
   document can become one page, or a page per heading 1, or per heading 1 and 2), space
