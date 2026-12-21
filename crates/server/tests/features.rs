@@ -1695,6 +1695,11 @@ async fn system_information_for_admins() {
     let (st, s) = app.get(&owner, "/admin/system").await;
     assert_eq!(st, 200, "{s}");
     assert_eq!(s["version"], env!("CARGO_PKG_VERSION"));
+    // built from a git checkout: the commit and its date (#34)
+    let commit = s["build"]["commit"].as_str().unwrap_or_else(|| panic!("no build commit: {s}"));
+    assert!(commit.len() == 40 && commit.chars().all(|c| c.is_ascii_hexdigit()), "{s}");
+    let date = s["build"]["date"].as_str().unwrap();
+    assert!(date.len() == 8 && date.starts_with("20") && date.chars().all(|c| c.is_ascii_digit()), "{s}");
     assert!(s["database"]["version"].as_str().unwrap().chars().next().unwrap().is_ascii_digit(), "{s}");
     assert!(s["database"]["sizeBytes"].as_i64().unwrap() > 0);
     assert!(s["database"]["schema"].as_i64().unwrap() >= 47, "latest migration: {s}");

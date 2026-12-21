@@ -2000,6 +2000,7 @@
  "Whole page",
  "Why do you need access? (optional)",
  "Wide",
+ "WikiCraft {version}, build {build}",
  "WikiCraft has a built-in",
  "WikiCraft hides local two-factor authentication and passkeys for everyone. Existing factors are kept and can be used again when re-enabled.",
  "WikiCraft mark",
