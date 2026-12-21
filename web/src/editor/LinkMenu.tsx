@@ -7,14 +7,6 @@ import { BubbleMenu } from '@tiptap/react/menus'
 import { useEditorState, type Editor } from '@tiptap/react'
 import { ExternalLink, Pencil, Unlink } from 'lucide-react'
 
-/** A typed address without a scheme ("www.example.com") would be a path on this wiki: add https://. */
-export function withScheme(url: string): string {
-  const u = url.trim()
-  if (!u || /^[a-z][a-z\d+.-]*:/i.test(u) || /^[/#?.]/.test(u)) return u
-  if (/^[^\s/@]+@[^\s/@]+\.[^\s/@]+$/.test(u)) return `mailto:${u}`
-  return `https://${u}`
-}
-
 /** The link element at the cursor. */
 function linkElement(editor: Editor): HTMLAnchorElement | null {
   const { node } = editor.view.domAtPos(editor.state.selection.from)

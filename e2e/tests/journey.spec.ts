@@ -133,8 +133,14 @@ test('links can be opened, changed and removed while editing', async ({ browser 
   await page.keyboard.type('Example site')
   await page.keyboard.press('Shift+Home')
   // an address typed without a scheme links to the other site, not to a path on the wiki
-  page.once('dialog', (d) => d.accept('example.com/docs'))
   await page.locator('.floating-menu .bubble').getByRole('button', { name: 'Link', exact: true }).click()
+  const dialog = page.locator('.modal')
+  await expect(dialog.getByLabel('Link text')).toHaveValue('Example site')
+  await dialog.getByLabel('Address').fill('javascript:alert(1)')
+  await expect(dialog.getByRole('button', { name: 'Insert', exact: true })).toBeDisabled()
+  await dialog.getByLabel('Address').fill('example.com/docs')
+  await page.keyboard.press('Enter')
+  await expect(dialog).toHaveCount(0)
   const link = editor.locator('a', { hasText: 'Example site' })
   await expect(link).toHaveAttribute('href', 'https://example.com/docs')
 
@@ -147,14 +153,88 @@ test('links can be opened, changed and removed while editing', async ({ browser 
   await expect(opened).toHaveURL('https://example.com/docs')
   await opened.close()
 
-  page.once('dialog', (d) => d.accept('https://example.com/other'))
   await menu.getByRole('button', { name: 'Edit link' }).click()
+  await expect(dialog.getByLabel('Address')).toHaveValue('https://example.com/docs')
+  await dialog.getByLabel('Address').fill('https://example.com/other')
+  await dialog.getByRole('button', { name: 'Save' }).click()
   await expect(link).toHaveAttribute('href', 'https://example.com/other')
   await link.click()
   await menu.getByRole('button', { name: 'Remove link' }).click()
   await expect(editor.locator('a')).toHaveCount(0)
   await expect(editor).toContainText('Example site')
   await expect(menu).toBeHidden()
+  await ctx.close()
+})
+
+test('the link dialog links pages, files and headings, and sets the link text (#40)', async ({ browser }) => {
+  const ctx = await browser.newContext({ storageState: ownerState })
+  const page = await ctx.newPage()
+  await page.goto('/spaces/PRODUCT')
+  const [id, other] = await page.evaluate(async () => {
+    const headers = { 'content-type': 'application/json', 'x-wikicraft': '1' }
+    const add = async (body: object) => (await (await fetch('/api/pages', { method: 'POST', headers, body: JSON.stringify({ spaceKey: 'PRODUCT', ...body }) })).json()).id as string
+    return [await add({ title: 'Link sources', markdown: '## Budget\n\nSee **bold words** here' }), await add({ title: 'Zeppelin handbook' })]
+  })
+  await page.goto(`/pages/${id}`)
+  const editor = page.locator('.ProseMirror[contenteditable="true"]')
+  await expect(editor).toBeVisible({ timeout: 20_000 })
+  const dialog = page.locator('.modal')
+  const insert = dialog.getByRole('button', { name: 'Insert', exact: true })
+  const openDialog = async () => {
+    await page.locator('.editor-toolbar').getByRole('button', { name: 'Link', exact: true }).click()
+    await expect(dialog).toBeVisible()
+  }
+
+  // a page found by search, limited to its space; without a text its title is shown
+  await editor.getByText('here').click()
+  await page.keyboard.press('End')
+  await page.keyboard.press('Enter')
+  await openDialog()
+  await dialog.getByRole('button', { name: 'Pages' }).click()
+  await dialog.getByLabel('Space', { exact: true }).selectOption('PRODUCT')
+  await dialog.getByRole('searchbox').fill('Zeppelin')
+  await dialog.getByRole('button', { name: /Zeppelin handbook/ }).click({ timeout: 15_000 })
+  await insert.click()
+  await expect(editor.locator(`a[href="/pages/${other}"]`)).toHaveText('Zeppelin handbook')
+  // typing goes on after the link, not in it
+  await page.keyboard.type('next')
+  await expect(editor).toContainText('Zeppelin handbook next')
+  await expect(editor.locator(`a[href="/pages/${other}"]`)).toHaveText('Zeppelin handbook')
+
+  // a heading, with a text of its own
+  await openDialog()
+  await dialog.getByRole('button', { name: 'Headings' }).click()
+  await dialog.getByRole('button', { name: 'Budget' }).click()
+  await dialog.getByLabel('Link text').fill('the money')
+  await insert.click()
+  await expect(editor.locator('a', { hasText: 'the money' })).toHaveAttribute('href', /^#.*budget/i)
+
+  // a file uploaded from the dialog
+  await openDialog()
+  await dialog.getByRole('button', { name: 'Files' }).click()
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), dialog.getByRole('button', { name: 'Upload file' }).click()])
+  await chooser.setFiles({ name: 'plan.txt', mimeType: 'text/plain', buffer: Buffer.from('the plan') })
+  await expect(dialog.getByRole('button', { name: /plan\.txt/ })).toHaveAttribute('aria-pressed', 'true')
+  await insert.click()
+  await expect(editor.locator('a', { hasText: 'plan.txt' })).toHaveAttribute('href', /^\/api\/attachments\/.+\/content$/)
+
+  // a new link text replaces the old one and keeps its formatting
+  await editor.locator('strong').dblclick()
+  await openDialog()
+  await dialog.getByLabel('Address').fill('https://example.com/a')
+  await insert.click()
+  const bold = editor.locator('a[href="https://example.com/a"]')
+  await bold.click()
+  await page.locator('.link-menu').getByRole('button', { name: 'Edit link' }).click()
+  await dialog.getByLabel('Link text').fill('strong')
+  await dialog.getByRole('button', { name: 'Save' }).click()
+  await expect(bold).toHaveText('strong')
+  await expect(editor.locator('strong a, a strong')).toHaveCount(1)
+  await openDialog()
+  const { violations } = await new AxeBuilder({ page }).include('.modal').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze()
+  expect(violations.map((v) => v.id)).toEqual([])
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
   await ctx.close()
 })
 
