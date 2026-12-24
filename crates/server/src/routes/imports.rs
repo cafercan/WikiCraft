@@ -1011,9 +1011,14 @@ fn local_target(dir: &str, href: &str) -> String {
     normalize_path(&if dir.is_empty() { decoded } else { format!("{dir}/{decoded}") })
 }
 
+/// The most lines a table row can take in `join_table_rows`, so that its work stays in
+/// proportion to the size of the file.
+const MAX_ROW_LINES: usize = 50;
+
 /// Notion writes a line break inside a table cell as it is, which ends the table row (and often
 /// the table) in Markdown. Such lines are joined with `<br>`: a row goes on until it has as many
-/// cells as the line below the header (`| --- | --- |`). Everything else stays as it is.
+/// cells as the line below the header (`| --- | --- |`), for at most `MAX_ROW_LINES` lines.
+/// Everything else stays as it is.
 fn join_table_rows(text: &str) -> std::borrow::Cow<'_, str> {
     // cell borders: `|`, but not `\|`
     let pipes = |l: &str| {
@@ -1038,7 +1043,7 @@ fn join_table_rows(text: &str) -> std::borrow::Cow<'_, str> {
     // the end of the row that starts at `from`, if it takes more than one line
     let row_end = |lines: &[&str], from: usize, borders: usize| -> Option<usize> {
         let mut n = pipes(lines[from]);
-        for to in from + 1..lines.len() {
+        for to in from + 1..lines.len().min(from + MAX_ROW_LINES) {
             let l = lines[to];
             // two short rows, or a complete one, are rows of their own
             if n >= borders || l.trim().is_empty() || (starts(l) && (ends(lines[to - 1]) || pipes(l) >= borders)) {
@@ -1076,7 +1081,10 @@ fn join_table_rows(text: &str) -> std::borrow::Cow<'_, str> {
         }
         let borders = pipes(l);
         // the header's own lines
-        if let Some(h) = (block.0..i.saturating_sub(1)).rev().find(|&h| starts(lines[h]) && row_end(&lines[..i], h, borders) == Some(i - 1)) {
+        if let Some(h) = (block.0.max(i.saturating_sub(MAX_ROW_LINES))..i.saturating_sub(1))
+            .rev()
+            .find(|&h| starts(lines[h]) && row_end(&lines[..i], h, borders) == Some(i - 1))
+        {
             out.truncate(block.1 + (h - block.0));
             out.push(lines[h..i].iter().map(|l| l.trim()).collect::<Vec<_>>().join("<br>").into());
             changed = true;
@@ -1454,6 +1462,21 @@ mod tests {
             "No table | here\n",
         ] {
             assert_eq!(j(same), same);
+        }
+        // a row can take 50 lines, not more
+        let row = |lines: usize| format!("| A | B |\n| --- | --- |\n| a{} | x |\n", "\na".repeat(lines - 1));
+        assert_eq!(j(&row(50)).lines().count(), 3);
+        assert_eq!(j(&row(51)), row(51));
+    }
+
+    /// Without `MAX_ROW_LINES`, the time for these grows with the square of their length: this
+    /// test would take hours.
+    #[test]
+    fn long_blocks_of_open_table_rows() {
+        let n = 500_000;
+        let (open, delimiter) = ("| a\n".repeat(n), "|-".repeat(2 * n) + "|\n");
+        for text in [format!("{open}{delimiter}"), format!("{delimiter}{open}")] {
+            assert!(join_table_rows(&text) == text);
         }
     }
 
