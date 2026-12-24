@@ -602,6 +602,7 @@ async fn import_markdown(state: &AppState, user: &User, path: &std::path::Path, 
             Node::new(kind).with_content(vec![Node::paragraph(if text.is_empty() { vec![] } else { vec![t] })])
         };
         let width = rows[0].len().clamp(1, 30);
+        let widths = column_widths(&rows, width);
         let table_rows: Vec<Node> = rows
             .iter()
             .take(1001)
@@ -611,7 +612,11 @@ async fn import_markdown(state: &AppState, user: &User, path: &std::path::Path, 
                     let text = r.get(c).map(String::as_str).unwrap_or("").trim();
                     let link =
                         i > 0 && c == 0 && (title_index.contains_key(&text.to_lowercase()) || matches!(row_pages.get(&text.to_lowercase()), Some(Some(_))));
-                    cell(if i == 0 { nodes::TABLE_HEADER } else { nodes::TABLE_CELL }, text, link)
+                    let cell = cell(if i == 0 { nodes::TABLE_HEADER } else { nodes::TABLE_CELL }, text, link);
+                    match &widths {
+                        Some(w) => cell.attr("colwidth", json!([w[c]])),
+                        None => cell,
+                    }
                 });
                 Node::new(nodes::TABLE_ROW).with_content(cells.collect())
             })
@@ -688,6 +693,9 @@ async fn import_markdown(state: &AppState, user: &User, path: &std::path::Path, 
                     }
                 }
             }
+        }
+        if widths.is_some() {
+            sqlx::query("UPDATE pages SET full_width = true WHERE id = $1").bind(id).execute(&state.db).await?;
         }
         title_index.entry(title.to_lowercase()).or_insert(id);
         path_index.insert(name.to_string(), id);
@@ -970,6 +978,19 @@ fn notion_folders(files: &[(String, Bytes)], dirs: &std::collections::HashSet<St
     owners
 }
 
+/// Column widths (px) for a table that can't fit a page of normal width without breaking words:
+/// by the longest text; long texts wrap. `None` when wrapping between words is enough.
+fn column_widths(rows: &[Vec<String>], columns: usize) -> Option<Vec<u32>> {
+    const PAGE: u32 = 800;
+    let px = |chars: usize| chars.min(30) as u32 * 9 + 24;
+    let cells = |c: usize| rows.iter().take(1001).filter_map(move |r| r.get(c)).map(|v| v.trim());
+    let words = |c: usize| px(cells(c).flat_map(str::split_whitespace).map(|w| w.chars().count()).max().unwrap_or(0));
+    if (0..columns).map(words).sum::<u32>() <= PAGE {
+        return None;
+    }
+    Some((0..columns).map(|c| px(cells(c).map(|v| v.chars().count()).max().unwrap_or(0)).max(90)).collect())
+}
+
 /// Minimal RFC 4180 CSV reader (quoted fields, escaped quotes, newlines in quotes, BOM).
 fn parse_csv(text: &str) -> Vec<Vec<String>> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
@@ -1204,6 +1225,20 @@ mod tests {
         assert_eq!(rows[1][2], "multi\nline, with comma");
         assert_eq!(rows[2][0], "Quote \"x\"");
         assert_eq!(rows[2][2], "");
+    }
+
+    #[test]
+    fn wide_tables_get_column_widths() {
+        let row = |cells: &[&str]| cells.iter().map(|c| c.to_string()).collect::<Vec<_>>();
+        assert_eq!(column_widths(&[row(&["Name", "Status"]), row(&["Apollo", "Active"])], 2), None);
+        let long = "x".repeat(200);
+        let rows = [row(&["Name", "A", "B", "C", "D"]), row(&["Apollo mission", &long, &long, &long])];
+        assert_eq!(column_widths(&rows, 5), Some(vec![150, 294, 294, 294, 90]));
+        // sentences wrap: no need for more room
+        let sentence = "a sentence of ordinary words that simply wraps in its column";
+        assert_eq!(column_widths(&[row(&[sentence; 3])], 3), None);
+        // many narrow columns fit as well
+        assert_eq!(column_widths(&[row(&["yes"; 12])], 12), None);
     }
 
     #[test]

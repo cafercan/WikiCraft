@@ -102,6 +102,26 @@ async fn notion_export_becomes_a_clean_page_tree() {
     assert!(!s.contains("Status: Active") && s.contains("Details."), "property lines removed: {s}");
 }
 
+/// A CSV table too wide for a page gets column widths and a page of full width.
+#[tokio::test(flavor = "multi_thread")]
+async fn wide_csv_tables_get_a_wide_page() {
+    let app = common::spawn().await;
+    let owner = app.setup().await;
+    app.post(&owner, "/spaces", json!({"key": "WIDE", "name": "Tables"})).await;
+    let wide = format!("{}\n{}\n", ["Responsibility"; 13].join(","), ["Administration"; 13].join(","));
+    let export = zip(&[("Wide.csv", wide.as_bytes()), ("Narrow.csv", b"Name,Status\nApollo,Active\n")]);
+    let form = reqwest::multipart::Form::new().text("spaceKey", "WIDE").part("file", reqwest::multipart::Part::bytes(export).file_name("export.zip"));
+    let r = owner.post(app.url("/imports/markdown")).multipart(form).send().await.unwrap();
+    assert_eq!(r.status(), 201, "{}", r.text().await.unwrap());
+    let (_, tree) = app.get(&owner, "/spaces/WIDE/tree").await;
+    for (title, full) in [("Wide", true), ("Narrow", false)] {
+        let node = tree["nodes"].as_array().unwrap().iter().find(|n| n["title"] == title).unwrap();
+        let (_, page) = app.get(&owner, &format!("/pages/{}", node["id"].as_str().unwrap())).await;
+        assert_eq!(page["fullWidth"], full, "{title}");
+        assert_eq!(page["content"].to_string().contains("\"colwidth\":[150]"), full, "{title}: {}", page["content"]);
+    }
+}
+
 /// Newer exports: ids in the file names, but not in the folder names.
 #[tokio::test(flavor = "multi_thread")]
 async fn notion_folders_without_ids_belong_to_their_page() {
