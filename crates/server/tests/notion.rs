@@ -101,3 +101,88 @@ async fn notion_export_becomes_a_clean_page_tree() {
     let s = apollo["content"].to_string();
     assert!(!s.contains("Status: Active") && s.contains("Details."), "property lines removed: {s}");
 }
+
+/// Newer exports: ids in the file names, but not in the folder names.
+#[tokio::test(flavor = "multi_thread")]
+async fn notion_folders_without_ids_belong_to_their_page() {
+    let app = common::spawn().await;
+    let owner = app.setup().await;
+    app.post(&owner, "/spaces", json!({"key": "NOIDS", "name": "Notion folders"})).await;
+    let id = |c: &str| c.repeat(32);
+    let export = zip(&[
+        (&format!("Team {}.md", id("1")), format!("# Team\n\n[Projects](Team/Projects%20{}.csv)\n", id("2")).as_bytes()),
+        (&format!("Team/Projects {}.csv", id("2")), b"Name,Status\nApollo,Active\n"),
+        (&format!("Team/Projects {}_all.csv", id("2")), b"Name,Status,Owner\nApollo,Active,Ann\nBorealis,Paused,Ben\n"),
+        (&format!("Team/Projects/Apollo {}.md", id("3")), b"# Apollo\n\nStatus: Active\nOwner: Ann\n\nDetails.\n"),
+        (&format!("Team/Projects/Borealis {}.md", id("4")), b"# Borealis\n\nStatus: Paused\nOwner: Ben\n"),
+        // a page with the same name as the database: the folder is not its own
+        (&format!("Team/Projects {}.md", id("5")), b"# Projects\n\nAbout our projects.\n"),
+        // a page elsewhere with the title of a row
+        (&format!("Apollo {}.md", id("6")), b"# Apollo\n\nNot the row.\n"),
+    ]);
+    let form = reqwest::multipart::Form::new().text("spaceKey", "NOIDS").part("file", reqwest::multipart::Part::bytes(export).file_name("export.zip"));
+    let r = owner.post(app.url("/imports/markdown")).multipart(form).send().await.unwrap();
+    assert_eq!(r.status(), 201, "{}", r.text().await.unwrap());
+
+    let (_, tree) = app.get(&owner, "/spaces/NOIDS/tree").await;
+    let nodes = tree["nodes"].as_array().unwrap();
+    let find = |title: &str, parent: Option<&str>| {
+        let hits: Vec<&str> = nodes.iter().filter(|n| n["title"] == title && n["parentId"].as_str() == parent).map(|n| n["id"].as_str().unwrap()).collect();
+        assert_eq!(hits.len(), 1, "{title} below {parent:?}: {nodes:?}");
+        hits[0].to_string()
+    };
+    let row_parent = nodes.iter().find(|n| n["title"] == "Borealis").unwrap()["parentId"].as_str().unwrap();
+    let (_, db) = app.get(&owner, &format!("/pages/{row_parent}")).await;
+    assert_eq!(db["title"], "Projects");
+    let apollo = find("Apollo", Some(row_parent));
+    let table = db["content"].to_string();
+    assert!(table.contains("\"table\"") && table.contains(&format!("/pages/{apollo}")), "the rows are below the table and linked: {table}");
+    // the team page, the database, the page of the same name, two rows and the other Apollo
+    let team = db["parentId"].as_str().unwrap();
+    assert_eq!(nodes.iter().filter(|n| n["title"] == "Team").count(), 1, "{nodes:?}");
+    assert_eq!(nodes.iter().filter(|n| n["title"] == "Projects" && n["parentId"] == team).count(), 2, "{nodes:?}");
+
+    let (_, page) = app.get(&owner, &format!("/pages/{apollo}")).await;
+    let props = page["properties"].to_string();
+    assert!(props.contains("Active") && props.contains("Ann"), "{props}");
+    let text = page["content"].to_string();
+    assert!(text.contains("Details.") && !text.contains("Status:"), "{text}");
+}
+
+/// Pages and databases of the same name share a folder without an id.
+#[tokio::test(flavor = "multi_thread")]
+async fn notion_shared_folders_go_to_the_right_page() {
+    let app = common::spawn().await;
+    let owner = app.setup().await;
+    app.post(&owner, "/spaces", json!({"key": "SHARED", "name": "Shared folders"})).await;
+    let id = |c: &str| c.repeat(32);
+    let export = zip(&[
+        // the rows' file names differ from their titles, and a page of the same name links to one
+        (&format!("Projects {}.csv", id("1")), b"Name,Status\nPlan: a/b first,Active\nPlan: c/d second,Paused\n"),
+        (&format!("Projects {}.md", id("2")), format!("# Projects\n\nSee [one](Projects/Plan%20a%20b%20{}.md).\n", id("3")).as_bytes()),
+        (&format!("Projects/Plan a b {}.md", id("3")), b"# Plan: a/b first\n\nStatus: Active\n"),
+        (&format!("Projects/Plan c d {}.md", id("4")), b"# Plan: c/d second\n\nStatus: Paused\n"),
+        // a CSV file with exactly the folder's name: the page keeps its text
+        ("Tasks.csv", b"Name,Status\nPaint,Open\n"),
+        (&format!("Tasks {}.md", id("5")), b"# Tasks\n\nAbout our tasks.\n"),
+        (&format!("Tasks/Paint {}.md", id("6")), b"# Paint\n\nStatus: Open\n"),
+    ]);
+    let form = reqwest::multipart::Form::new().text("spaceKey", "SHARED").part("file", reqwest::multipart::Part::bytes(export).file_name("export.zip"));
+    let r = owner.post(app.url("/imports/markdown")).multipart(form).send().await.unwrap();
+    assert_eq!(r.status(), 201, "{}", r.text().await.unwrap());
+
+    let (_, tree) = app.get(&owner, "/spaces/SHARED/tree").await;
+    let nodes = tree["nodes"].as_array().unwrap();
+    for row in ["Plan: a/b first", "Plan: c/d second", "Paint"] {
+        let parent = nodes.iter().find(|n| n["title"] == row).unwrap()["parentId"].as_str().unwrap();
+        let (_, db) = app.get(&owner, &format!("/pages/{parent}")).await;
+        assert!(db["content"].to_string().contains("\"table\""), "{row} is below its database: {db}");
+    }
+    let tasks: Vec<&str> = nodes.iter().filter(|n| n["title"] == "Tasks").map(|n| n["id"].as_str().unwrap()).collect();
+    assert_eq!(tasks.len(), 2, "{nodes:?}");
+    let mut texts = String::new();
+    for t in tasks {
+        texts += &app.get(&owner, &format!("/pages/{t}")).await.1["content"].to_string();
+    }
+    assert!(texts.contains("About our tasks."), "{texts}");
+}
