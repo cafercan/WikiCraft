@@ -49,6 +49,12 @@ pub struct Config {
     /// Maximum upload size in megabytes (attachments and imports).
     #[arg(long, env = "WIKICRAFT_MAX_UPLOAD_MB", default_value_t = 2048)]
     pub max_upload_mb: u64,
+    /// Largest unpacked size of a Markdown / HTML / Notion import in MB (held in memory while it runs).
+    #[arg(long, env = "WIKICRAFT_IMPORT_MAX_TOTAL_MB", default_value_t = 512)]
+    pub import_max_total_mb: u64,
+    /// Largest single file inside a Markdown / HTML / Notion import in MB.
+    #[arg(long, env = "WIKICRAFT_IMPORT_MAX_FILE_MB", default_value_t = 64)]
+    pub import_max_file_mb: u64,
 
     /// Mark session cookies `Secure` (enable behind HTTPS).
     #[arg(long, env = "WIKICRAFT_SECURE_COOKIES", default_value_t = false)]

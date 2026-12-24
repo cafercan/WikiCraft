@@ -101,3 +101,29 @@ async fn notion_export_becomes_a_clean_page_tree() {
     let s = apollo["content"].to_string();
     assert!(!s.contains("Status: Active") && s.contains("Details."), "property lines removed: {s}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn import_size_limits_are_configurable() {
+    let app = common::spawn_with(|c| {
+        c.import_max_total_mb = 3;
+        c.import_max_file_mb = 2;
+    })
+    .await;
+    let owner = app.setup().await;
+    app.post(&owner, "/spaces", json!({"key": "LIMITS", "name": "Limits"})).await;
+    let mb = |n: usize| vec![0u8; n << 20];
+    let import = async |files: &[(&str, &[u8])]| {
+        let form = reqwest::multipart::Form::new().text("spaceKey", "LIMITS").part("file", reqwest::multipart::Part::bytes(zip(files)).file_name("export.zip"));
+        let r = owner.post(app.url("/imports/markdown")).multipart(form).send().await.unwrap();
+        (r.status().as_u16(), r.text().await.unwrap())
+    };
+    let page = b"# Page\n\n[file](a.bin)\n".as_slice();
+    let (status, body) = import(&[("Page.md", page), ("a.bin", &mb(2))]).await;
+    assert_eq!(status, 201, "{body}");
+    let (status, body) = import(&[("Page.md", page), ("a.bin", &mb(3))]).await;
+    assert_eq!(status, 400);
+    assert!(body.contains("larger than 2 MB"), "{body}");
+    let (status, body) = import(&[("Page.md", page), ("a.bin", &mb(2)), ("b.bin", &mb(2))]).await;
+    assert_eq!(status, 400);
+    assert!(body.contains("larger than 3 MB"), "{body}");
+}
