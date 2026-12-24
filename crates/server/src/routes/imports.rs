@@ -620,7 +620,10 @@ async fn import_markdown(state: &AppState, user: &User, path: &std::path::Path, 
             Node::new(kind).with_content(vec![Node::paragraph(if text.is_empty() { vec![] } else { vec![t] })])
         };
         let width = rows[0].len().clamp(1, 30);
-        let widths = column_widths(&rows, width);
+        // cells show the names of files, not their paths
+        let shown = |v: &String| shown_files(v, dir, |f| assets.contains_key(f)).unwrap_or_else(|| v.clone());
+        let shown_rows: Vec<Vec<String>> = rows.iter().take(1001).map(|r| r.iter().map(shown).collect()).collect();
+        let widths = column_widths(&shown_rows, width);
         let table_rows: Vec<Node> = rows
             .iter()
             .take(1001)
@@ -684,14 +687,11 @@ async fn import_markdown(state: &AppState, user: &User, path: &std::path::Path, 
                     .take(50)
                     .map(|(c, h)| {
                         let v = r.get(c).map(|v| v.trim()).unwrap_or("");
-                        let parts = file_parts(v, dir, |f| assets.contains_key(f));
+                        let files = shown_files(v, dir, |f| assets.contains_key(f));
                         let value = match kinds[c] {
                             _ if v.is_empty() => Value::Null,
                             // files: their names (the page links to them)
-                            _ if parts.iter().any(|p| p.is_ok()) => {
-                                let names: Vec<String> = parts.iter().map(|p| p.as_ref().map_or_else(Clone::clone, |href| file_name(dir, href))).collect();
-                                Value::String(names.join(", ").chars().take(5000).collect())
-                            }
+                            _ if files.is_some() => Value::String(files.unwrap_or_default().chars().take(5000).collect()),
                             "date" => notion_date(v).map(|d| Value::String(d.to_string())).unwrap_or(Value::Null),
                             _ => Value::String(v.chars().take(5000).collect()),
                         };
@@ -926,6 +926,16 @@ fn file_parts(value: &str, dir: &str, exists: impl Fn(&str) -> bool) -> Vec<Resu
         }
     }
     parts
+}
+
+/// A property value with the names of its files instead of their paths. `None` without files.
+fn shown_files(value: &str, dir: &str, exists: impl Fn(&str) -> bool) -> Option<String> {
+    let parts = file_parts(value, dir, exists);
+    if !parts.iter().any(|p| p.is_ok()) {
+        return None;
+    }
+    let names: Vec<String> = parts.into_iter().map(|p| p.map_or_else(|text| text, |href| file_name(dir, &href))).collect();
+    Some(names.join(", "))
 }
 
 /// The name of the file a link target leads to.

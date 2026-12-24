@@ -288,7 +288,7 @@ async fn every_attached_file_of_a_notion_export_is_kept() {
         ("one/scan.pdf", b"first"),
         ("two/scan.pdf", b"second, longer"),
         // a database row with a "Files & media" property: plain paths, not links
-        (&format!("Orders {db}.csv"), format!("Name,Status,Files\nLamp,Open,\"Orders {db}/x/Offer%201.pdf, Orders {db}/x/Terms.docx\"\nDesk,Open,\"Orders {db}/x/Offer%201.pdf, https://example.com/desk, by mail\"\n").as_bytes()),
+        (&format!("Orders {db}.csv"), format!("Name,Status,Files,Quote,Invoice\nLamp,Open,\"Orders {db}/x/Offer%201.pdf, Orders {db}/x/Terms.docx\",Orders {db}/x/Offer%201.pdf,Orders {db}/x/Offer%201.pdf\nDesk,Open,\"Orders {db}/x/Offer%201.pdf, https://example.com/desk, by mail\"\n").as_bytes()),
         (
             &format!("Orders {db}/Lamp {row}.md"),
             format!("# Lamp\n\nStatus: Open\nFiles: ../Orders%20{db}/x/Offer%201.pdf, ../Orders%20{db}/x/Terms.docx\n\nDetails.\n").as_bytes(),
@@ -318,6 +318,7 @@ async fn every_attached_file_of_a_notion_export_is_kept() {
     assert_eq!(files(page("Photos")).await, [("scan (2).pdf".to_string(), 14), ("scan.pdf".to_string(), 5)]);
     // the table links to them as well
     let (_, table) = app.get(&owner, &format!("/pages/{}", page("Orders"))).await;
+    assert_eq!(table["fullWidth"], false, "columns are sized by the names of the files, not by their paths");
     let table = table["content"].to_string();
     assert!(table.contains("Offer 1.pdf") && table.contains("/api/attachments/") && !table.contains("/x/Offer"), "{table}");
     assert_eq!(files(page("Lamp")).await, [("Offer 1.pdf".to_string(), 5), ("Terms.docx".to_string(), 5)]);
