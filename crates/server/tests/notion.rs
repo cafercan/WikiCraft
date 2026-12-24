@@ -188,6 +188,55 @@ async fn notion_shared_folders_go_to_the_right_page() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn import_size_limits_are_configurable() {
+    let app = common::spawn_with(|c| {
+        c.import_max_total_mb = 3;
+        c.import_max_file_mb = 2;
+    })
+    .await;
+    let owner = app.setup().await;
+    app.post(&owner, "/spaces", json!({"key": "LIMITS", "name": "Limits"})).await;
+    let mb = |n: usize| vec![0u8; n << 20];
+    let import = async |files: &[(&str, &[u8])]| {
+        let form = reqwest::multipart::Form::new().text("spaceKey", "LIMITS").part("file", reqwest::multipart::Part::bytes(zip(files)).file_name("export.zip"));
+        let r = owner.post(app.url("/imports/markdown")).multipart(form).send().await.unwrap();
+        (r.status().as_u16(), r.text().await.unwrap())
+    };
+    let page = b"# Page\n\n[file](a.bin)\n".as_slice();
+    let (status, body) = import(&[("Page.md", page), ("a.bin", &mb(2))]).await;
+    assert_eq!(status, 201, "{body}");
+    let (status, body) = import(&[("Page.md", page), ("a.bin", &mb(3))]).await;
+    assert_eq!(status, 400);
+    assert!(body.contains("larger than 2 MB"), "{body}");
+    let (status, body) = import(&[("Page.md", page), ("a.bin", &mb(2)), ("b.bin", &mb(2))]).await;
+    assert_eq!(status, 400);
+    assert!(body.contains("larger than 3 MB"), "{body}");
+
+    // Notion's outer zip: the zip inside is no "file" of the import, only the total counts
+    let mut x = 1u64;
+    let mut noise = || {
+        std::iter::repeat_with(|| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x as u8
+        })
+        .take(1_200_000)
+        .collect::<Vec<u8>>()
+    };
+    let (status, body) = import(&[("Export-1.zip", &zip(&[("Page.md", page), ("a.bin", &noise())]))]).await;
+    assert_eq!(status, 201, "{body}");
+    let inner = zip(&[("Page.md", page), ("a.bin", &noise()), ("b.bin", &noise())]);
+    assert!(inner.len() > 2 << 20);
+    let (status, body) = import(&[("Export-1.zip", &inner)]).await;
+    assert_eq!(status, 400);
+    assert!(body.contains("zip content larger than 3 MB"), "the unpacked zip and its files count towards the total: {body}");
+    let (status, body) = import(&[("Export-1.zip", &zip(&[("Page.md", page), ("a.bin", &mb(3))]))]).await;
+    assert_eq!(status, 400);
+    assert!(body.contains("a.bin is larger than 2 MB"), "{body}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn word_file_attached_in_notion_stays_an_attachment() {
     let app = common::spawn().await;
     let owner = app.setup().await;
@@ -219,11 +268,12 @@ async fn every_attached_file_of_a_notion_export_is_kept() {
         ("one/scan.pdf", b"first"),
         ("two/scan.pdf", b"second, longer"),
         // a database row with a "Files & media" property: plain paths, not links
-        (&format!("Orders {db}.csv"), format!("Name,Status,Files\nLamp,Open,\"Orders {db}/x/Offer%201.pdf, Orders {db}/x/Terms.docx\"\n").as_bytes()),
+        (&format!("Orders {db}.csv"), format!("Name,Status,Files\nLamp,Open,\"Orders {db}/x/Offer%201.pdf, Orders {db}/x/Terms.docx\"\nDesk,Open,\"Orders {db}/x/Offer%201.pdf, https://example.com/desk, by mail\"\n").as_bytes()),
         (
             &format!("Orders {db}/Lamp {row}.md"),
             format!("# Lamp\n\nStatus: Open\nFiles: ../Orders%20{db}/x/Offer%201.pdf, ../Orders%20{db}/x/Terms.docx\n\nDetails.\n").as_bytes(),
         ),
+        (&format!("Orders {db}/Desk {}.md", "8".repeat(32)), b"# Desk\n\nMore.\n"),
         (&format!("Orders {db}/x/Offer 1.pdf"), b"offer"),
         (&format!("Orders {db}/x/Terms.docx"), b"terms"),
     ]);
@@ -251,4 +301,8 @@ async fn every_attached_file_of_a_notion_export_is_kept() {
     let table = table["content"].to_string();
     assert!(table.contains("Offer 1.pdf") && table.contains("/api/attachments/") && !table.contains("/x/Offer"), "{table}");
     assert_eq!(files(page("Lamp")).await, [("Offer 1.pdf".to_string(), 5), ("Terms.docx".to_string(), 5)]);
+    // what is no file of the import stays, in the table and in the row's property
+    assert!(table.contains("https://example.com/desk, by mail"), "{table}");
+    let (_, desk) = app.get(&owner, &format!("/pages/{}", page("Desk"))).await;
+    assert!(desk["properties"].to_string().contains("Offer 1.pdf, https://example.com/desk, by mail"), "{}", desk["properties"]);
 }

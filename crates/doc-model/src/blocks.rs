@@ -13,10 +13,10 @@ use std::collections::HashSet;
 use std::sync::LazyLock;
 
 use serde_json::Value;
-use yrs::types::xml::{XmlFragment as _, XmlOut};
+use yrs::types::xml::{XmlElementPrelim, XmlFragment as _, XmlOut};
 use yrs::{Doc, Transact, Xml, XmlElementRef};
 
-use crate::node::Node;
+use crate::node::{Node, nodes};
 use crate::ydoc::FIELD;
 
 /// The attribute holding a block's id.
@@ -223,6 +223,30 @@ pub fn ensure_ydoc_ids(doc: &Doc) -> bool {
             el.insert_attribute(&mut txn, ATTR, yrs::Any::String(id.into()));
         }
     }
+    true
+}
+
+/// Whether [`ensure_ydoc_last_paragraph`] would change anything (read only).
+pub fn ydoc_needs_last_paragraph(doc: &Doc) -> bool {
+    let frag = doc.get_or_insert_xml_fragment(FIELD);
+    let txn = doc.transact();
+    match frag.len(&txn).checked_sub(1).and_then(|last| frag.get(&txn, last)) {
+        Some(XmlOut::Element(el)) => el.tag().as_ref() != nodes::PARAGRAPH,
+        _ => false,
+    }
+}
+
+/// Ends the document with a paragraph, as the editor does on its own (Tiptap's `TrailingNode`,
+/// so there's always a line to type on below a table or a list). Done when a page is opened, so
+/// that the first person to look at it isn't an editor. Returns whether anything changed.
+pub fn ensure_ydoc_last_paragraph(doc: &Doc) -> bool {
+    if !ydoc_needs_last_paragraph(doc) {
+        return false;
+    }
+    let frag = doc.get_or_insert_xml_fragment(FIELD);
+    frag.push_back(&mut doc.transact_mut(), XmlElementPrelim::empty(nodes::PARAGRAPH));
+    // the new block's id
+    ensure_ydoc_ids(doc);
     true
 }
 

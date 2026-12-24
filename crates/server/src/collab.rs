@@ -390,7 +390,7 @@ impl Rooms {
                 }
             }
         }
-        // block ids for pages, dropped deletion markers for whiteboards
+        // block ids (and a last paragraph) for pages, dropped deletion markers for whiteboards
         let ids = if whiteboard { crate::whiteboard::compact(&doc) } else { assign_block_ids(state, page_id, &doc).await? };
         let room = Arc::new(Room::new(page_id, doc, whiteboard, state.relay.as_ref().map(|r| r.tx.clone())));
         let room = self.map.entry(page_id).or_insert(room).clone();
@@ -421,11 +421,12 @@ impl Rooms {
 }
 
 /// Gives the blocks of a page that predates block ids their ids, as soon as the page is opened
-/// (before the first client syncs, so editors don't assign them, which would count as an edit).
+/// (before the first client syncs, so editors don't assign them, which would count as an edit),
+/// and for the same reason the last paragraph the editor would add below a table or a list.
 /// Stores the result without touching `updated_at` / `updated_by` or creating a version. Returns
 /// the Yjs update to relay, if anything changed.
 async fn assign_block_ids(state: &AppState, page_id: Uuid, doc: &yrs::Doc) -> ApiResult<Option<Vec<u8>>> {
-    if !blocks::ydoc_needs_ids(doc) {
+    if !blocks::ydoc_needs_ids(doc) && !blocks::ydoc_needs_last_paragraph(doc) {
         return Ok(None);
     }
     let mut tx = state.db.begin().await?;
@@ -436,7 +437,8 @@ async fn assign_block_ids(state: &AppState, page_id: Uuid, doc: &yrs::Doc) -> Ap
         ydoc::apply_update(doc, &bytes).map_err(|e| ApiError::Internal(anyhow::anyhow!("corrupt ydoc for {page_id}: {e}")))?;
     }
     let before = doc.transact().state_vector();
-    if !blocks::ensure_ydoc_ids(doc) {
+    let ids = blocks::ensure_ydoc_ids(doc);
+    if !blocks::ensure_ydoc_last_paragraph(doc) && !ids {
         return Ok(None);
     }
     let update = doc.transact().encode_state_as_update_v1(&before);

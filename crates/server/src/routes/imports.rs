@@ -269,11 +269,11 @@ async fn import_markdown(state: &AppState, user: &User, path: &std::path::Path, 
     let mut files: Vec<(String, Bytes)> = Vec::new();
     if filename.to_lowercase().ends_with(".zip") {
         let p = path.to_path_buf();
+        let max_entry = state.config.import_max_file_mb.saturating_mul(1024 * 1024);
+        let max_total = state.config.import_max_total_mb.saturating_mul(1024 * 1024);
         files = tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<(String, Bytes)>> {
             let mut zip = zip::ZipArchive::new(std::fs::File::open(&p)?)?;
             const MAX_FILES: usize = 5_000;
-            const MAX_ENTRY: u64 = 64 * 1024 * 1024;
-            const MAX_TOTAL: u64 = 512 * 1024 * 1024;
             let mut out = Vec::new();
             let mut total = 0u64;
             if zip.len() > MAX_FILES * 4 {
@@ -294,15 +294,18 @@ async fn import_markdown(state: &AppState, user: &User, path: &std::path::Path, 
                 }
                 // never trust declared sizes (zip bombs): count the bytes actually read
                 let mut buf = Vec::new();
-                let read = f.take(MAX_ENTRY + 1).read_to_end(&mut buf)? as u64;
-                if read > MAX_ENTRY {
-                    anyhow::bail!("{name} is larger than {} MB", MAX_ENTRY / 1024 / 1024);
+                // (a zip inside is unpacked below: only the total applies to it)
+                let is_zip = name.to_lowercase().ends_with(".zip") && !name.contains('/');
+                let max_entry = if is_zip { max_total - total } else { max_entry };
+                let read = f.take(max_entry.saturating_add(1)).read_to_end(&mut buf)? as u64;
+                if read > max_entry && !is_zip {
+                    anyhow::bail!("{name} is larger than {} MB", max_entry / 1024 / 1024);
                 }
                 total += read;
-                if total > MAX_TOTAL {
-                    anyhow::bail!("zip content larger than {} MB", MAX_TOTAL / 1024 / 1024);
+                if total > max_total {
+                    anyhow::bail!("zip content larger than {} MB", max_total / 1024 / 1024);
                 }
-                if name.to_lowercase().ends_with(".zip") && !name.contains('/') {
+                if is_zip {
                     nested.push(buf);
                     continue;
                 }
@@ -325,13 +328,13 @@ async fn import_markdown(state: &AppState, user: &User, path: &std::path::Path, 
                             anyhow::bail!("more than {MAX_FILES} files");
                         }
                         let mut buf = Vec::new();
-                        let read = f.take(MAX_ENTRY + 1).read_to_end(&mut buf)? as u64;
-                        if read > MAX_ENTRY {
-                            anyhow::bail!("{name} is larger than {} MB", MAX_ENTRY / 1024 / 1024);
+                        let read = f.take(max_entry.saturating_add(1)).read_to_end(&mut buf)? as u64;
+                        if read > max_entry {
+                            anyhow::bail!("{name} is larger than {} MB", max_entry / 1024 / 1024);
                         }
                         total += read;
-                        if total > MAX_TOTAL {
-                            anyhow::bail!("zip content larger than {} MB", MAX_TOTAL / 1024 / 1024);
+                        if total > max_total {
+                            anyhow::bail!("zip content larger than {} MB", max_total / 1024 / 1024);
                         }
                         out.push((name, Bytes::from(buf)));
                     }
@@ -597,9 +600,13 @@ async fn import_markdown(state: &AppState, user: &User, path: &std::path::Path, 
         }
         let cell = |kind: &str, text: &str, link: bool| {
             // files of a "Files & media" column: links (and so attachments) instead of paths
-            let listed = listed_files(text, dir, |f| assets.contains_key(f));
-            if !listed.is_empty() {
-                return Node::new(kind).with_content(listed.into_iter().map(|href| Node::paragraph(vec![file_link(dir, href)])).collect());
+            let parts = file_parts(text, dir, |f| assets.contains_key(f));
+            if parts.iter().any(|p| p.is_ok()) {
+                let paragraphs = parts.into_iter().map(|p| match p {
+                    Ok(href) => Node::paragraph(vec![file_link(dir, href)]),
+                    Err(text) => Node::paragraph(vec![Node::text(text)]),
+                });
+                return Node::new(kind).with_content(paragraphs.collect());
             }
             let mut t = Node::text(text);
             if link && !text.is_empty() {
@@ -672,13 +679,12 @@ async fn import_markdown(state: &AppState, user: &User, path: &std::path::Path, 
                     .take(50)
                     .map(|(c, h)| {
                         let v = r.get(c).map(|v| v.trim()).unwrap_or("");
-                        let listed = listed_files(v, dir, |f| assets.contains_key(f));
+                        let parts = file_parts(v, dir, |f| assets.contains_key(f));
                         let value = match kinds[c] {
                             _ if v.is_empty() => Value::Null,
                             // files: their names (the page links to them)
-                            _ if !listed.is_empty() => {
-                                let names: Vec<String> =
-                                    listed.iter().map(|h| local_target(dir, h).rsplit('/').next().unwrap_or_default().to_string()).collect();
+                            _ if parts.iter().any(|p| p.is_ok()) => {
+                                let names: Vec<String> = parts.iter().map(|p| p.as_ref().map_or_else(Clone::clone, |href| file_name(dir, href))).collect();
                                 Value::String(names.join(", ").chars().take(5000).collect())
                             }
                             "date" => notion_date(v).map(|d| Value::String(d.to_string())).unwrap_or(Value::Null),
@@ -893,14 +899,36 @@ fn property_files(text: &str, dir: &str, exists: impl Fn(&str) -> bool) -> Vec<S
 
 /// The files of the import in a comma-separated property value, as link targets.
 fn listed_files(value: &str, dir: &str, exists: impl Fn(&str) -> bool) -> Vec<String> {
-    let hrefs = value.split(", ").map(|part| part.trim().replace('#', "%23").replace('?', "%3F"));
-    hrefs.filter(|href| is_local_file(href) && exists(&local_target(dir, href))).collect()
+    file_parts(value, dir, exists).into_iter().flatten().collect()
+}
+
+/// A comma-separated property value: files of the import as link targets (`Ok`), and what is
+/// between them, such as links to other sites, as it is (`Err`).
+fn file_parts(value: &str, dir: &str, exists: impl Fn(&str) -> bool) -> Vec<Result<String, String>> {
+    let mut parts: Vec<Result<String, String>> = Vec::new();
+    for part in value.split(", ").map(str::trim).filter(|p| !p.is_empty()) {
+        let href = part.replace('#', "%23").replace('?', "%3F");
+        if is_local_file(&href) && exists(&local_target(dir, &href)) {
+            parts.push(Ok(href));
+        } else if let Some(Err(text)) = parts.last_mut() {
+            text.push_str(", ");
+            text.push_str(part);
+        } else {
+            parts.push(Err(part.to_string()));
+        }
+    }
+    parts
+}
+
+/// The name of the file a link target leads to.
+fn file_name(dir: &str, href: &str) -> String {
+    let target = local_target(dir, href);
+    target.rsplit('/').next().unwrap_or(&target).to_string()
 }
 
 /// A link to a file of the import, labelled with the file's name.
 fn file_link(dir: &str, href: String) -> Node {
-    let target = local_target(dir, &href);
-    let mut link = Node::text(target.rsplit('/').next().unwrap_or(&target));
+    let mut link = Node::text(file_name(dir, &href));
     link.marks.push(wikicraft_doc_model::Mark::new("link").attr("href", href));
     link
 }
