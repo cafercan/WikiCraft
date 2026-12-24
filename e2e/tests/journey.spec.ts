@@ -399,6 +399,17 @@ test('a table wider than the page has a scrollbar that stays in view', async ({ 
   await page.keyboard.press('Enter')
   await expect.poll(async () => Math.abs(await gap())).toBeLessThan(2)
 
+  // and when something appears above the page, like the toolbar
+  await editor.evaluate((el) => {
+    const box = document.createElement('div')
+    box.id = 'above'
+    box.style.height = '50px'
+    el.closest('.main')!.querySelector('.ProseMirror')!.parentElement!.before(box)
+  })
+  await expect.poll(async () => Math.abs(await gap())).toBeLessThan(2)
+  await page.locator('#above').evaluate((el) => el.remove())
+  await expect.poll(async () => Math.abs(await gap())).toBeLessThan(2)
+
   // the long table goes on below the window: its scrollbar is at the bottom of it, and can be dragged
   await editor.getByText('Between').evaluate((el) => el.scrollIntoView({ block: 'center' }))
   await expect(bars.nth(1)).toBeVisible()
