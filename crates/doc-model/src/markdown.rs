@@ -233,8 +233,11 @@ fn slice_blocks<'a>(children: &[Ast<'a>], depth: usize) -> Vec<Node> {
         };
         if let Some(inner) = rest.strip_suffix("</details>") {
             // all in one HTML block (no blank lines inside)
-            let body = if depth < MAX_DEPTH { markdown_to_pm(inner).doc.content } else { vec![] };
-            out.push(details_node(summary, open, body));
+            if depth < MAX_DEPTH {
+                out.push(details_node(summary, open, nested_markdown(inner, depth + 1)));
+            } else {
+                out.extend(block(c, depth));
+            }
             continue;
         }
         // the body is the following siblings, up to the matching `</details>`
@@ -258,6 +261,14 @@ fn slice_blocks<'a>(children: &[Ast<'a>], depth: usize) -> Vec<Node> {
         }
     }
     out
+}
+
+/// The blocks of Markdown inside an HTML block. Takes the depth along: starting again at 0 would
+/// let nested tags overflow the stack.
+fn nested_markdown(md: &str, depth: usize) -> Vec<Node> {
+    let arena = Arena::new();
+    let opts = options();
+    wrap_inline_runs(child_blocks(parse_document(&arena, md, &opts), depth), true)
 }
 
 /// `<details>` / `<details open>`, optionally followed by `<summary>…</summary>`: the summary
@@ -861,5 +872,21 @@ mod tests {
         let p = &r.doc.content[0];
         let link = p.content.iter().find_map(|n| n.marks.iter().find(|m| m.kind == "link")).unwrap();
         assert_eq!(link.attr_str("href"), Some("wikilink:Other Page"));
+    }
+
+    /// Parses on a stack as small as a server thread's.
+    fn parse_on_small_stack(md: String) -> Node {
+        std::thread::Builder::new().stack_size(2 << 20).spawn(move || markdown_to_pm(&md).doc).unwrap().join().unwrap()
+    }
+
+    #[test]
+    fn deeply_nested_details_do_not_overflow_the_stack() {
+        let doc = parse_on_small_stack(format!("{}deep{}", "<details>".repeat(5_000), "</details>".repeat(5_000)));
+        assert_eq!(doc.content[0].kind, nodes::DETAILS);
+        assert!(crate::text::plain_text(&doc).contains("deep"));
+        // each level inside a quote
+        parse_on_small_stack((0..300).fold("x".to_string(), |md, _| format!("<details>\n> {}\n</details>", md.replace('\n', "\n> "))));
+        let two = markdown_to_pm("<details><summary>A</summary><details><summary>B</summary>x</details></details>").doc;
+        assert_eq!(two.content[0].content[1].content[0].kind, nodes::DETAILS);
     }
 }
