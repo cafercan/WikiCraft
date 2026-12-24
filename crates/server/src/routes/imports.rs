@@ -269,11 +269,11 @@ async fn import_markdown(state: &AppState, user: &User, path: &std::path::Path, 
     let mut files: Vec<(String, Bytes)> = Vec::new();
     if filename.to_lowercase().ends_with(".zip") {
         let p = path.to_path_buf();
+        let max_entry = state.config.import_max_file_mb.saturating_mul(1024 * 1024);
+        let max_total = state.config.import_max_total_mb.saturating_mul(1024 * 1024);
         files = tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<(String, Bytes)>> {
             let mut zip = zip::ZipArchive::new(std::fs::File::open(&p)?)?;
             const MAX_FILES: usize = 5_000;
-            const MAX_ENTRY: u64 = 64 * 1024 * 1024;
-            const MAX_TOTAL: u64 = 512 * 1024 * 1024;
             let mut out = Vec::new();
             let mut total = 0u64;
             if zip.len() > MAX_FILES * 4 {
@@ -294,15 +294,18 @@ async fn import_markdown(state: &AppState, user: &User, path: &std::path::Path, 
                 }
                 // never trust declared sizes (zip bombs): count the bytes actually read
                 let mut buf = Vec::new();
-                let read = f.take(MAX_ENTRY + 1).read_to_end(&mut buf)? as u64;
-                if read > MAX_ENTRY {
-                    anyhow::bail!("{name} is larger than {} MB", MAX_ENTRY / 1024 / 1024);
+                // (a zip inside is unpacked below: only the total applies to it)
+                let is_zip = name.to_lowercase().ends_with(".zip") && !name.contains('/');
+                let max_entry = if is_zip { max_total - total } else { max_entry };
+                let read = f.take(max_entry.saturating_add(1)).read_to_end(&mut buf)? as u64;
+                if read > max_entry && !is_zip {
+                    anyhow::bail!("{name} is larger than {} MB", max_entry / 1024 / 1024);
                 }
                 total += read;
-                if total > MAX_TOTAL {
-                    anyhow::bail!("zip content larger than {} MB", MAX_TOTAL / 1024 / 1024);
+                if total > max_total {
+                    anyhow::bail!("zip content larger than {} MB", max_total / 1024 / 1024);
                 }
-                if name.to_lowercase().ends_with(".zip") && !name.contains('/') {
+                if is_zip {
                     nested.push(buf);
                     continue;
                 }
@@ -325,13 +328,13 @@ async fn import_markdown(state: &AppState, user: &User, path: &std::path::Path, 
                             anyhow::bail!("more than {MAX_FILES} files");
                         }
                         let mut buf = Vec::new();
-                        let read = f.take(MAX_ENTRY + 1).read_to_end(&mut buf)? as u64;
-                        if read > MAX_ENTRY {
-                            anyhow::bail!("{name} is larger than {} MB", MAX_ENTRY / 1024 / 1024);
+                        let read = f.take(max_entry.saturating_add(1)).read_to_end(&mut buf)? as u64;
+                        if read > max_entry {
+                            anyhow::bail!("{name} is larger than {} MB", max_entry / 1024 / 1024);
                         }
                         total += read;
-                        if total > MAX_TOTAL {
-                            anyhow::bail!("zip content larger than {} MB", MAX_TOTAL / 1024 / 1024);
+                        if total > max_total {
+                            anyhow::bail!("zip content larger than {} MB", max_total / 1024 / 1024);
                         }
                         out.push((name, Bytes::from(buf)));
                     }

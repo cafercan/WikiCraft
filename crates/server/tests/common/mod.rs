@@ -78,6 +78,8 @@ pub async fn spawn_with(tweak: impl FnOnce(&mut Config)) -> TestApp {
         s3_access_key_id: None,
         s3_secret_access_key: None,
         max_upload_mb: 512,
+        import_max_total_mb: 512,
+        import_max_file_mb: 64,
         secure_cookies: false,
         session_days: 30,
         auth_providers: None,

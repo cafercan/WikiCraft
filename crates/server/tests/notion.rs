@@ -186,3 +186,52 @@ async fn notion_shared_folders_go_to_the_right_page() {
     }
     assert!(texts.contains("About our tasks."), "{texts}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn import_size_limits_are_configurable() {
+    let app = common::spawn_with(|c| {
+        c.import_max_total_mb = 3;
+        c.import_max_file_mb = 2;
+    })
+    .await;
+    let owner = app.setup().await;
+    app.post(&owner, "/spaces", json!({"key": "LIMITS", "name": "Limits"})).await;
+    let mb = |n: usize| vec![0u8; n << 20];
+    let import = async |files: &[(&str, &[u8])]| {
+        let form = reqwest::multipart::Form::new().text("spaceKey", "LIMITS").part("file", reqwest::multipart::Part::bytes(zip(files)).file_name("export.zip"));
+        let r = owner.post(app.url("/imports/markdown")).multipart(form).send().await.unwrap();
+        (r.status().as_u16(), r.text().await.unwrap())
+    };
+    let page = b"# Page\n\n[file](a.bin)\n".as_slice();
+    let (status, body) = import(&[("Page.md", page), ("a.bin", &mb(2))]).await;
+    assert_eq!(status, 201, "{body}");
+    let (status, body) = import(&[("Page.md", page), ("a.bin", &mb(3))]).await;
+    assert_eq!(status, 400);
+    assert!(body.contains("larger than 2 MB"), "{body}");
+    let (status, body) = import(&[("Page.md", page), ("a.bin", &mb(2)), ("b.bin", &mb(2))]).await;
+    assert_eq!(status, 400);
+    assert!(body.contains("larger than 3 MB"), "{body}");
+
+    // Notion's outer zip: the zip inside is no "file" of the import, only the total counts
+    let mut x = 1u64;
+    let mut noise = || {
+        std::iter::repeat_with(|| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x as u8
+        })
+        .take(1_200_000)
+        .collect::<Vec<u8>>()
+    };
+    let (status, body) = import(&[("Export-1.zip", &zip(&[("Page.md", page), ("a.bin", &noise())]))]).await;
+    assert_eq!(status, 201, "{body}");
+    let inner = zip(&[("Page.md", page), ("a.bin", &noise()), ("b.bin", &noise())]);
+    assert!(inner.len() > 2 << 20);
+    let (status, body) = import(&[("Export-1.zip", &inner)]).await;
+    assert_eq!(status, 400);
+    assert!(body.contains("zip content larger than 3 MB"), "the unpacked zip and its files count towards the total: {body}");
+    let (status, body) = import(&[("Export-1.zip", &zip(&[("Page.md", page), ("a.bin", &mb(3))]))]).await;
+    assert_eq!(status, 400);
+    assert!(body.contains("a.bin is larger than 2 MB"), "{body}");
+}
