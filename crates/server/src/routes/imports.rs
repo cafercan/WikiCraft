@@ -1344,6 +1344,10 @@ fn column_kind<'a>(values: impl Iterator<Item = &'a str>) -> &'static str {
     "text"
 }
 
+/// How many pairs of rows and pages with the same title `pages_of_rows` compares. Above it, those
+/// that don't have the same values take their pages in order.
+const MAX_ROW_PAIRS: usize = 500 * 500;
+
 /// The page of each row of a Notion database (`None`: no page, or not known which). Rows are
 /// matched by their title; pages of the same title by the `Key: value` lines Notion writes below
 /// it. `pages` has the pages of each title (lowercase) with their files, `text` reads a file.
@@ -1358,28 +1362,55 @@ fn pages_of_rows<'a>(rows: &[Vec<String>], pages: &HashMap<String, Vec<(Uuid, &s
             None => {}
         }
     }
-    for (title, same) in same_title {
-        // how many columns of the row its page has with the same value, less those that differ
-        let mut pairs: Vec<(i64, usize, usize)> = Vec::new();
-        for (p, (_, file)) in pages[&title].iter().enumerate() {
-            let text = text(file);
-            let lines: Vec<&str> =
-                text.lines().skip_while(|l| !l.starts_with("# ")).skip(1).skip_while(|l| l.trim().is_empty()).take_while(|l| !l.trim().is_empty()).collect();
-            for &i in &same {
-                let score = rows[0].iter().zip(&rows[i]).skip(1).map(|(key, value)| {
-                    let line = lines.iter().find_map(|l| l.strip_prefix(key.trim())?.strip_prefix(':'));
-                    let value = value.trim().lines().next().unwrap_or("").trim();
-                    if line.unwrap_or("").trim() == value { 1 } else { -1 }
-                });
-                pairs.push((score.sum(), i, p));
-            }
+    for (title, mut same) in same_title {
+        let pages = &pages[&title];
+        // each page's values in the order of the columns
+        let values: Vec<Vec<String>> = pages
+            .iter()
+            .map(|(_, file)| {
+                let text = text(file);
+                let lines: Vec<&str> = text
+                    .lines()
+                    .skip_while(|l| !l.starts_with("# "))
+                    .skip(1)
+                    .skip_while(|l| l.trim().is_empty())
+                    .take_while(|l| !l.trim().is_empty())
+                    .collect();
+                let value = |key: &str| lines.iter().find_map(|l| l.strip_prefix(key.trim())?.strip_prefix(':')).unwrap_or("").trim().to_string();
+                rows[0].iter().skip(1).map(|key| value(key)).collect()
+            })
+            .collect();
+        let row_values =
+            |i: usize| -> Vec<&str> { (1..rows[0].len()).map(|c| rows[i].get(c).and_then(|v| v.trim().lines().next()).unwrap_or("").trim()).collect() };
+        // rows and pages with the same values belong together; several of them in their order
+        let mut exact: HashMap<Vec<&str>, std::collections::VecDeque<usize>> = HashMap::new();
+        for (p, v) in values.iter().enumerate() {
+            exact.entry(v.iter().map(String::as_str).collect()).or_default().push_back(p);
         }
-        // the best pairs first; rows with the same values take their pages in order
-        pairs.sort_by_key(|&(score, i, p)| (-score, i, p));
+        same.retain(|&i| {
+            let page = exact.get_mut(&row_values(i)).and_then(|p| p.pop_front());
+            out[i] = page.map(|p| pages[p].0);
+            page.is_none()
+        });
+        let mut left: Vec<usize> = exact.into_values().flatten().collect();
+        left.sort_unstable();
+        if same.len() * left.len() > MAX_ROW_PAIRS {
+            for (i, p) in same.into_iter().zip(left) {
+                out[i] = Some(pages[p].0);
+            }
+            continue;
+        }
+        // the others by how many of their columns have the same value, the best pairs first
+        let mut pairs: Vec<(usize, usize, usize)> = Vec::with_capacity(same.len() * left.len());
+        for &i in &same {
+            let row = row_values(i);
+            pairs.extend(left.iter().map(|&p| (row.iter().zip(&values[p]).filter(|(a, b)| *a == b).count(), i, p)));
+        }
+        pairs.sort_by_key(|&(score, i, p)| (std::cmp::Reverse(score), i, p));
         let mut taken = std::collections::HashSet::new();
         for (_, i, p) in pairs {
             if out[i].is_none() && taken.insert(p) {
-                out[i] = Some(pages[&title][p].0);
+                out[i] = Some(pages[p].0);
             }
         }
     }
@@ -1503,6 +1534,24 @@ mod tests {
         let csv = "Name,Status,City\nOrder,Done,\nTwin,Open,\nOrder,Open,Oslo\nPaint,Open,\nOrder,Open,Rome\nTwin,Open,\nOther,Open,\nOrder,Late,Bern\n";
         let got = pages_of_rows(&parse_csv(csv), &pages, |f| files[f].into());
         assert_eq!(got, [None, Some(ids[3]), Some(ids[4]), Some(ids[2]), Some(ids[0]), Some(ids[1]), Some(ids[5]), None, None]);
+    }
+
+    /// Comparing every row with every page would take minutes and gigabytes here.
+    #[test]
+    fn many_rows_with_the_same_title() {
+        let n = 20_000;
+        let ids: Vec<Uuid> = (0..n).map(|_| Uuid::now_v7()).collect();
+        let names: Vec<String> = (0..n).map(|i| i.to_string()).collect();
+        let pages = HashMap::from([("untitled".to_string(), ids.iter().copied().zip(names.iter().map(String::as_str)).collect::<Vec<_>>())]);
+        let row = |values: [String; 2]| vec!["Untitled".to_string(), values[0].clone(), values[1].clone()];
+        let header = vec!["Name".to_string(), "Number".to_string(), "City".to_string()];
+        // the rows in the opposite order of their pages
+        let rows: Vec<Vec<String>> = std::iter::once(header.clone()).chain((0..n).rev().map(|i| row([i.to_string(), "Oslo".into()]))).collect();
+        let got = pages_of_rows(&rows, &pages, |f| format!("# Untitled\n\nNumber: {f}\nCity: Oslo\n").into());
+        assert!(got[0].is_none() && got[1..].iter().zip(ids.iter().rev()).all(|(a, b)| a.as_ref() == Some(b)));
+        // no row has the values of a page
+        let got = pages_of_rows(&rows, &pages, |f| format!("# Untitled\n\nNumber: {f}\nCity: Rome\n").into());
+        assert!(got[1..].iter().zip(&ids).all(|(a, b)| a.as_ref() == Some(b)));
     }
 
     #[test]
