@@ -227,6 +227,24 @@ fn slice_blocks<'a>(children: &[Ast<'a>], depth: usize) -> Vec<Node> {
             continue;
         }
         let lit = html(&c);
+        if let Some(rest) = lit.as_deref().and_then(|l| l.strip_prefix("<aside>")) {
+            if let Some((inner, after)) = rest.split_once("</aside>") {
+                // all in one HTML block (no blank lines inside)
+                if depth < MAX_DEPTH {
+                    out.push(aside_node(inner, vec![]));
+                    out.extend(markdown_to_pm(after).doc.content.into_iter().filter(|n| !n.content.is_empty()));
+                    continue;
+                }
+            } else if depth < MAX_DEPTH
+                && let Some(end) = children.iter().enumerate().skip(i).find_map(|(j, s)| html(s)?.starts_with("</aside>").then_some(j))
+            {
+                out.push(aside_node(rest, slice_blocks(&children[i..end], depth + 1)));
+                let close = html(&children[end]).unwrap_or_default();
+                out.extend(markdown_to_pm(&close["</aside>".len()..]).doc.content.into_iter().filter(|n| !n.content.is_empty()));
+                i = end + 1;
+                continue;
+            }
+        }
         let Some((summary, open, rest)) = lit.as_deref().and_then(details_open) else {
             out.extend(block(c, depth));
             continue;
@@ -276,6 +294,32 @@ fn details_open(html: &str) -> Option<(String, bool, &str)> {
         }
         None => Some((String::new(), open, rest.trim())),
     }
+}
+
+/// A Notion callout (`<aside>`): its first line is the icon, an emoji or an image on Notion's
+/// servers. The emoji stays in front of the text, the image goes.
+fn aside_node(head: &str, body: Vec<Node>) -> Node {
+    let mut head = head.trim();
+    if head.starts_with("<img ")
+        && let Some((_, rest)) = head.split_once('>')
+    {
+        head = rest.trim();
+    }
+    let (first, rest) = head.split_once('\n').unwrap_or((head, ""));
+    let (icon, text) = if !first.is_empty() && !first.contains(|c: char| c.is_alphanumeric() || c.is_ascii()) { (first.trim(), rest) } else { ("", head) };
+    let mut content: Vec<Node> = markdown_to_pm(text).doc.content.into_iter().filter(|n| !n.content.is_empty()).collect();
+    content.extend(body);
+    let mut content = wrap_inline_runs(content, true);
+    if !icon.is_empty() {
+        match content.first_mut().filter(|n| n.kind == nodes::PARAGRAPH) {
+            Some(p) => p.content.insert(0, Node::text(format!("{icon} "))),
+            None => content.insert(0, Node::paragraph(vec![Node::text(icon)])),
+        }
+    }
+    if content.is_empty() {
+        content.push(Node::paragraph(vec![]));
+    }
+    Node::new(nodes::CALLOUT).attr("type", "info").with_content(content)
 }
 
 fn details_node(summary: String, open: bool, body: Vec<Node>) -> Node {
@@ -861,5 +905,19 @@ mod tests {
         let p = &r.doc.content[0];
         let link = p.content.iter().find_map(|n| n.marks.iter().find(|m| m.kind == "link")).unwrap();
         assert_eq!(link.attr_str("href"), Some("wikilink:Other Page"));
+    }
+
+    #[test]
+    fn notion_asides_become_callouts() {
+        let md = "Before\n\n<aside>\n💡\n\nTip with **bold**\n\n- one\n\n</aside>\n\n<aside>\n<img src=\"https://app.notion.com/icons/x.svg\" alt=\"x\" width=\"40px\" />\n\nSecond\n\n</aside>\n\n<aside>\n⭐ In one block\n</aside>\n\nAfter";
+        let doc = markdown_to_pm(md).doc;
+        let kinds: Vec<&str> = doc.content.iter().map(|n| n.kind.as_str()).collect();
+        assert_eq!(kinds, [nodes::PARAGRAPH, nodes::CALLOUT, nodes::CALLOUT, nodes::CALLOUT, nodes::PARAGRAPH]);
+        let text = |i: usize| crate::text::plain_text(&doc.content[i]);
+        assert!(text(1).starts_with("💡 Tip with bold") && text(1).contains("one"), "{}", text(1));
+        assert_eq!(text(2).trim(), "Second");
+        assert_eq!(text(3).trim(), "⭐ In one block");
+        // never closed: stays visible as code
+        assert_eq!(markdown_to_pm("<aside>\n💡\n\ntext").doc.content[0].kind, nodes::CODE_BLOCK);
     }
 }
