@@ -198,6 +198,52 @@ async fn rows_with_the_same_title_lead_to_their_own_pages() {
     }
 }
 
+/// Notion links to a database as `Projects <id>.md`, but the export only has its CSV files.
+#[tokio::test(flavor = "multi_thread")]
+async fn notion_links_to_a_database_lead_to_its_page() {
+    let app = common::spawn().await;
+    let owner = app.setup().await;
+    app.post(&owner, "/spaces", json!({"key": "DBLINK", "name": "Database links"})).await;
+    let id = |c: &str| c.repeat(32);
+    let export = zip(&[
+        (
+            &format!("Team {}.md", id("1")),
+            format!("# Team\n\n[Projects](Team/Projects%20{}.md)\n\n[Notes](Team/Notes%20{}.md)\n\n[Gone](Team/Gone%20{}.md)\n", id("2"), id("4"), id("6"))
+                .as_bytes(),
+        ),
+        // only "_all.csv", as in newer exports
+        (&format!("Team/Projects {}_all.csv", id("2")), b"Name,Status\nApollo,Active\n"),
+        (
+            &format!("Team/Projects/Apollo {}.md", id("3")),
+            format!("# Apollo\n\nStatus: Active\n\nBack to [Projects](../Projects%20{}.md).\n", id("2")).as_bytes(),
+        ),
+        // a page and a database of the same name: the link leads to the page
+        (&format!("Team/Notes {}.md", id("4")), b"# Notes\n\nA page.\n"),
+        (&format!("Team/Notes {}.csv", id("5")), b"Name,Status\nOne,Open\n"),
+    ]);
+    let form = reqwest::multipart::Form::new().text("spaceKey", "DBLINK").part("file", reqwest::multipart::Part::bytes(export).file_name("export.zip"));
+    let r = owner.post(app.url("/imports/markdown")).multipart(form).send().await.unwrap();
+    assert_eq!(r.status(), 201, "{}", r.text().await.unwrap());
+
+    let (_, tree) = app.get(&owner, "/spaces/DBLINK/tree").await;
+    let nodes = tree["nodes"].as_array().unwrap();
+    let ids = |title: &str| -> Vec<String> { nodes.iter().filter(|n| n["title"] == title).map(|n| n["id"].as_str().unwrap().to_string()).collect() };
+    let content = async |id: &str| app.get(&owner, &format!("/pages/{id}")).await.1["content"].to_string();
+    let [projects] = ids("Projects").try_into().unwrap();
+    let mut notes = String::new();
+    for n in ids("Notes") {
+        if content(&n).await.contains("A page.") {
+            notes = n;
+        }
+    }
+    let team = content(&ids("Team")[0]).await;
+    assert!(team.contains(&format!("/pages/{projects}")), "{team}");
+    assert!(team.contains(&format!("/pages/{notes}")) && !notes.is_empty(), "{team}");
+    assert_eq!(team.matches("/missing?").count(), 1, "only the page that isn't in the export is missing: {team}");
+    let apollo = content(&ids("Apollo")[0]).await;
+    assert!(apollo.contains(&format!("/pages/{projects}")), "{apollo}");
+}
+
 /// Pages and databases of the same name share a folder without an id.
 #[tokio::test(flavor = "multi_thread")]
 async fn notion_shared_folders_go_to_the_right_page() {

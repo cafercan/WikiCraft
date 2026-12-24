@@ -863,7 +863,9 @@ async fn import_markdown(state: &AppState, user: &User, path: &std::path::Path, 
                         // the exact file first (relative to this page), then by file name / title
                         let joined = normalize_path(&if dir.is_empty() { decoded.clone() } else { format!("{dir}/{decoded}") });
                         let stem = decoded.rsplit('/').next().unwrap_or(&decoded).rsplit_once('.').map(|(s, _)| s).unwrap_or(&decoded).to_string();
-                        Some(match path_index.get(&joined).or_else(|| title_index.get(&stem.to_lowercase())) {
+                        // Notion links to a database as "DB <id>.md", but exports it as a CSV file only
+                        let database = || joined.strip_suffix(".md").and_then(|s| path_index.get(&format!("{s}.csv")));
+                        Some(match path_index.get(&joined).or_else(database).or_else(|| title_index.get(&stem.to_lowercase())) {
                             Some(pid) => format!("/pages/{pid}{hash}"),
                             None => format!("/missing?space={}&title={}", space.key, stem),
                         })
