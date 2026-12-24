@@ -893,7 +893,16 @@ fn without_id(path: &str) -> String {
 /// Several can have the same name and so share a folder: it goes to the one that refers to most
 /// of its content.
 fn notion_folders(files: &[(String, Bytes)], dirs: &std::collections::HashSet<String>) -> HashMap<String, String> {
-    let plain: std::collections::HashSet<&str> = files.iter().filter_map(|(n, _)| n.strip_suffix(".md")).collect();
+    // files that have the folder's exact name, whatever their type: the import gives it to them
+    let plain: std::collections::HashSet<&str> = files
+        .iter()
+        .filter_map(|(n, _)| n.rsplit_once('.'))
+        .filter_map(|(stem, ext)| match ext.to_lowercase().as_str() {
+            "md" | "markdown" | "html" | "htm" | "docx" => Some(stem),
+            "csv" => Some(stem.trim_end_matches("_all")),
+            _ => None,
+        })
+        .collect();
     let mut sharing: HashMap<String, Vec<(String, &str, &Bytes)>> = HashMap::new();
     for (name, data) in files {
         let Some((stem, ext)) = name.rsplit_once('.') else { continue };
@@ -903,7 +912,7 @@ fn notion_folders(files: &[(String, Bytes)], dirs: &std::collections::HashSet<St
             _ => continue,
         };
         let folder = without_id(stem);
-        // (an exact `Projects <id>/` or `Projects.md` comes first)
+        // (an exact `Projects <id>/`, `Projects.md` or `Projects.csv` comes first)
         if folder == stem || dirs.contains(stem) || !dirs.contains(&folder) || plain.contains(folder.as_str()) {
             continue;
         }
@@ -920,11 +929,20 @@ fn notion_folders(files: &[(String, Bytes)], dirs: &std::collections::HashSet<St
         same.sort_by(|a, b| a.0.cmp(&b.0));
         if same.len() > 1 {
             let prefix = format!("{folder}/");
-            let children: std::collections::HashSet<String> = files
-                .iter()
-                .filter_map(|(n, _)| n.strip_prefix(&prefix)?.split('/').next())
-                .map(|n| clean_name(n.rsplit_once('.').map(|(s, _)| s).unwrap_or(n)).to_lowercase())
-                .collect();
+            let mut children = std::collections::HashSet::new();
+            for (n, data) in files {
+                let Some(rest) = n.strip_prefix(&prefix) else { continue };
+                let child = rest.split('/').next().unwrap_or(rest);
+                let (stem, ext) = child.rsplit_once('.').unwrap_or((child, ""));
+                children.insert(clean_name(stem).to_lowercase());
+                // the file name is a shortened title: the page's own title counts too
+                if child == rest
+                    && matches!(ext.to_lowercase().as_str(), "md" | "markdown")
+                    && let Some(title) = markdown::markdown_to_pm(&String::from_utf8_lossy(data)).title
+                {
+                    children.insert(title.to_lowercase());
+                }
+            }
             let refers = |name: &str, data: &Bytes| {
                 let text = String::from_utf8_lossy(data);
                 if name.to_lowercase().ends_with(".csv") {

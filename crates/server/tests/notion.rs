@@ -148,3 +148,41 @@ async fn notion_folders_without_ids_belong_to_their_page() {
     let text = page["content"].to_string();
     assert!(text.contains("Details.") && !text.contains("Status:"), "{text}");
 }
+
+/// Pages and databases of the same name share a folder without an id.
+#[tokio::test(flavor = "multi_thread")]
+async fn notion_shared_folders_go_to_the_right_page() {
+    let app = common::spawn().await;
+    let owner = app.setup().await;
+    app.post(&owner, "/spaces", json!({"key": "SHARED", "name": "Shared folders"})).await;
+    let id = |c: &str| c.repeat(32);
+    let export = zip(&[
+        // the rows' file names differ from their titles, and a page of the same name links to one
+        (&format!("Projects {}.csv", id("1")), b"Name,Status\nPlan: a/b first,Active\nPlan: c/d second,Paused\n"),
+        (&format!("Projects {}.md", id("2")), format!("# Projects\n\nSee [one](Projects/Plan%20a%20b%20{}.md).\n", id("3")).as_bytes()),
+        (&format!("Projects/Plan a b {}.md", id("3")), b"# Plan: a/b first\n\nStatus: Active\n"),
+        (&format!("Projects/Plan c d {}.md", id("4")), b"# Plan: c/d second\n\nStatus: Paused\n"),
+        // a CSV file with exactly the folder's name: the page keeps its text
+        ("Tasks.csv", b"Name,Status\nPaint,Open\n"),
+        (&format!("Tasks {}.md", id("5")), b"# Tasks\n\nAbout our tasks.\n"),
+        (&format!("Tasks/Paint {}.md", id("6")), b"# Paint\n\nStatus: Open\n"),
+    ]);
+    let form = reqwest::multipart::Form::new().text("spaceKey", "SHARED").part("file", reqwest::multipart::Part::bytes(export).file_name("export.zip"));
+    let r = owner.post(app.url("/imports/markdown")).multipart(form).send().await.unwrap();
+    assert_eq!(r.status(), 201, "{}", r.text().await.unwrap());
+
+    let (_, tree) = app.get(&owner, "/spaces/SHARED/tree").await;
+    let nodes = tree["nodes"].as_array().unwrap();
+    for row in ["Plan: a/b first", "Plan: c/d second", "Paint"] {
+        let parent = nodes.iter().find(|n| n["title"] == row).unwrap()["parentId"].as_str().unwrap();
+        let (_, db) = app.get(&owner, &format!("/pages/{parent}")).await;
+        assert!(db["content"].to_string().contains("\"table\""), "{row} is below its database: {db}");
+    }
+    let tasks: Vec<&str> = nodes.iter().filter(|n| n["title"] == "Tasks").map(|n| n["id"].as_str().unwrap()).collect();
+    assert_eq!(tasks.len(), 2, "{nodes:?}");
+    let mut texts = String::new();
+    for t in tasks {
+        texts += &app.get(&owner, &format!("/pages/{t}")).await.1["content"].to_string();
+    }
+    assert!(texts.contains("About our tasks."), "{texts}");
+}
