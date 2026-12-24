@@ -227,20 +227,27 @@ fn slice_blocks<'a>(children: &[Ast<'a>], depth: usize) -> Vec<Node> {
             continue;
         }
         let lit = html(&c);
-        if let Some(rest) = lit.as_deref().and_then(|l| l.strip_prefix("<aside>")) {
-            if let Some((inner, after)) = rest.split_once("</aside>") {
+        if let Some(rest) = lit.as_deref().and_then(|l| l.strip_prefix("<aside>"))
+            && depth < MAX_DEPTH
+        {
+            let mut level = 1;
+            if let Some((inner, after)) = aside_close(rest, &mut level) {
                 // all in one HTML block (no blank lines inside)
-                if depth < MAX_DEPTH {
-                    out.push(aside_node(inner, vec![]));
-                    out.extend(markdown_to_pm(after).doc.content.into_iter().filter(|n| !n.content.is_empty()));
-                    continue;
-                }
-            } else if depth < MAX_DEPTH
-                && let Some(end) = children.iter().enumerate().skip(i).find_map(|(j, s)| html(s)?.starts_with("</aside>").then_some(j))
-            {
-                out.push(aside_node(rest, slice_blocks(&children[i..end], depth + 1)));
-                let close = html(&children[end]).unwrap_or_default();
-                out.extend(markdown_to_pm(&close["</aside>".len()..]).doc.content.into_iter().filter(|n| !n.content.is_empty()));
+                out.push(aside_node(inner, vec![], depth + 1));
+                out.extend(filled_blocks(after, depth + 1));
+                continue;
+            }
+            // the body is the following siblings, up to the matching `</aside>`
+            let end = children.iter().enumerate().skip(i).find_map(|(j, s)| {
+                let t = html(s)?;
+                let (inner, after) = aside_close(&t, &mut level)?;
+                Some((j, inner.to_string(), after.to_string()))
+            });
+            if let Some((end, inner, after)) = end {
+                let mut body = slice_blocks(&children[i..end], depth + 1);
+                body.extend(filled_blocks(&inner, depth + 1));
+                out.push(aside_node(rest, body, depth + 1));
+                out.extend(filled_blocks(&after, depth + 1));
                 i = end + 1;
                 continue;
             }
@@ -251,8 +258,11 @@ fn slice_blocks<'a>(children: &[Ast<'a>], depth: usize) -> Vec<Node> {
         };
         if let Some(inner) = rest.strip_suffix("</details>") {
             // all in one HTML block (no blank lines inside)
-            let body = if depth < MAX_DEPTH { markdown_to_pm(inner).doc.content } else { vec![] };
-            out.push(details_node(summary, open, body));
+            if depth < MAX_DEPTH {
+                out.push(details_node(summary, open, nested_markdown(inner, depth + 1)));
+            } else {
+                out.extend(block(c, depth));
+            }
             continue;
         }
         // the body is the following siblings, up to the matching `</details>`
@@ -278,6 +288,14 @@ fn slice_blocks<'a>(children: &[Ast<'a>], depth: usize) -> Vec<Node> {
     out
 }
 
+/// The blocks of Markdown inside an HTML block. Takes the depth along: starting again at 0 would
+/// let nested tags overflow the stack.
+fn nested_markdown(md: &str, depth: usize) -> Vec<Node> {
+    let arena = Arena::new();
+    let opts = options();
+    wrap_inline_runs(child_blocks(parse_document(&arena, md, &opts), depth), true)
+}
+
 /// `<details>` / `<details open>`, optionally followed by `<summary>…</summary>`: the summary
 /// text, whether it's open, and what follows.
 fn details_open(html: &str) -> Option<(String, bool, &str)> {
@@ -296,9 +314,31 @@ fn details_open(html: &str) -> Option<(String, bool, &str)> {
     }
 }
 
+/// Splits `html` at the `</aside>` that closes the outermost of `level` open ones; without it,
+/// `level` counts the ones still open at the end.
+fn aside_close<'h>(html: &'h str, level: &mut usize) -> Option<(&'h str, &'h str)> {
+    for (at, _) in html.match_indices('<') {
+        let tag = &html[at..];
+        if tag.starts_with("<aside>") {
+            *level += 1;
+        } else if let Some(after) = tag.strip_prefix("</aside>") {
+            *level -= 1;
+            if *level == 0 {
+                return Some((&html[..at], after));
+            }
+        }
+    }
+    None
+}
+
+/// [`nested_markdown`] without empty paragraphs.
+fn filled_blocks(md: &str, depth: usize) -> Vec<Node> {
+    nested_markdown(md, depth).into_iter().filter(|n| n.kind != nodes::PARAGRAPH || !n.content.is_empty()).collect()
+}
+
 /// A Notion callout (`<aside>`): its first line is the icon, an emoji or an image on Notion's
 /// servers. The emoji stays in front of the text, the image goes.
-fn aside_node(head: &str, body: Vec<Node>) -> Node {
+fn aside_node(head: &str, body: Vec<Node>, depth: usize) -> Node {
     let mut head = head.trim();
     if head.starts_with("<img ")
         && let Some((_, rest)) = head.split_once('>')
@@ -307,7 +347,7 @@ fn aside_node(head: &str, body: Vec<Node>) -> Node {
     }
     let (first, rest) = head.split_once('\n').unwrap_or((head, ""));
     let (icon, text) = if !first.is_empty() && !first.contains(|c: char| c.is_alphanumeric() || c.is_ascii()) { (first.trim(), rest) } else { ("", head) };
-    let mut content: Vec<Node> = markdown_to_pm(text).doc.content.into_iter().filter(|n| !n.content.is_empty()).collect();
+    let mut content = filled_blocks(text, depth);
     content.extend(body);
     let mut content = wrap_inline_runs(content, true);
     if !icon.is_empty() {
@@ -919,5 +959,47 @@ mod tests {
         assert_eq!(text(3).trim(), "⭐ In one block");
         // never closed: stays visible as code
         assert_eq!(markdown_to_pm("<aside>\n💡\n\ntext").doc.content[0].kind, nodes::CODE_BLOCK);
+    }
+
+    /// Parses on a stack as small as a server thread's.
+    fn parse_on_small_stack(md: String) -> Node {
+        std::thread::Builder::new().stack_size(2 << 20).spawn(move || markdown_to_pm(&md).doc).unwrap().join().unwrap()
+    }
+
+    #[test]
+    fn deeply_nested_details_do_not_overflow_the_stack() {
+        let doc = parse_on_small_stack(format!("{}deep{}", "<details>".repeat(5_000), "</details>".repeat(5_000)));
+        assert_eq!(doc.content[0].kind, nodes::DETAILS);
+        assert!(crate::text::plain_text(&doc).contains("deep"));
+        // each level inside a quote
+        parse_on_small_stack((0..300).fold("x".to_string(), |md, _| format!("<details>\n> {}\n</details>", md.replace('\n', "\n> "))));
+        let two = markdown_to_pm("<details><summary>A</summary><details><summary>B</summary>x</details></details>").doc;
+        assert_eq!(two.content[0].content[1].content[0].kind, nodes::DETAILS);
+    }
+
+    #[test]
+    fn nested_asides_and_their_content_are_kept() {
+        let kinds = |n: &Node| n.content.iter().map(|c| c.kind.clone()).collect::<Vec<_>>();
+        for md in [
+            "<aside>\n💡\n\nouter\n\n<aside>\n⭐\n\ninner\n\n</aside>\n\ntail\n\n</aside>\n\nafter",
+            "<aside>\nouter\n<aside>\ninner\n</aside>\n\ntail\n\n</aside>\n\nafter",
+        ] {
+            let doc = markdown_to_pm(md).doc;
+            assert_eq!(kinds(&doc), [nodes::CALLOUT, nodes::PARAGRAPH], "{}", doc.to_json());
+            assert_eq!(kinds(&doc.content[0]), [nodes::PARAGRAPH, nodes::CALLOUT, nodes::PARAGRAPH], "{}", doc.to_json());
+        }
+        // blocks without content of their own
+        let doc = markdown_to_pm("<aside>\n$$\nx^2\n$$\n</aside>\n***\n").doc;
+        assert_eq!(kinds(&doc), [nodes::CALLOUT, nodes::HORIZONTAL_RULE]);
+        assert_eq!(kinds(&doc.content[0]), [nodes::MATH_BLOCK]);
+    }
+
+    #[test]
+    fn many_asides_do_not_overflow_the_stack() {
+        parse_on_small_stack("<aside></aside>".repeat(5_000));
+        let doc = parse_on_small_stack(format!("{}deep{}", "<aside>".repeat(5_000), "</aside>".repeat(5_000)));
+        assert!(crate::text::plain_text(&doc).contains("deep"));
+        parse_on_small_stack(format!("{}deep\n\n{}", "<aside>\n\n".repeat(1_000), "</aside>\n\n".repeat(1_000)));
+        parse_on_small_stack(format!("{}deep{}", "<aside><details>".repeat(2_000), "</details></aside>".repeat(2_000)));
     }
 }
