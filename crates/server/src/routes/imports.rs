@@ -583,7 +583,7 @@ async fn import_markdown(state: &AppState, user: &User, path: &std::path::Path, 
         // newer exports name the folder without the id; pages and databases can then share it
         let rows_dir = if dirs.contains(&own_dir) { own_dir.clone() } else { without_id(&own_dir) };
         let prefix = format!("{rows_dir}/");
-        let mut row_pages: HashMap<String, Option<Uuid>> = HashMap::new();
+        let mut row_pages: HashMap<String, Vec<(Uuid, &str)>> = HashMap::new();
         for (path, pid) in &path_index {
             if let Some(rest) = path.strip_prefix(&prefix)
                 && !rest.contains('/')
@@ -593,12 +593,14 @@ async fn import_markdown(state: &AppState, user: &User, path: &std::path::Path, 
                 // the file name is a shortened title: the page's own title counts too
                 let names = std::collections::HashSet::from([clean_name(stem).to_lowercase(), page_titles.get(pid).cloned().unwrap_or_default()]);
                 for n in names.into_iter().filter(|n| !n.is_empty()) {
-                    // two rows with the same title: neither gets properties
-                    row_pages.entry(n).and_modify(|v| *v = None).or_insert(Some(*pid));
+                    row_pages.entry(n).or_default().push((*pid, path));
                 }
             }
         }
-        let cell = |kind: &str, text: &str, link: bool| {
+        // two pages of one title: Notion's property lines tell which row is whose
+        let page_of_row =
+            pages_of_rows(&rows, &row_pages, |path| files.iter().find(|(n, _)| n == path).map(|(_, data)| String::from_utf8_lossy(data)).unwrap_or_default());
+        let cell = |kind: &str, text: &str, link: bool, row_page: Option<Uuid>| {
             // files of a "Files & media" column: links (and so attachments) instead of paths
             let parts = file_parts(text, dir, |f| assets.contains_key(f));
             if parts.iter().any(|p| p.is_ok()) {
@@ -611,8 +613,8 @@ async fn import_markdown(state: &AppState, user: &User, path: &std::path::Path, 
             let mut t = Node::text(text);
             if link && !text.is_empty() {
                 // this database's own row, else any page with that title
-                let href = match row_pages.get(&text.to_lowercase()) {
-                    Some(Some(pid)) => format!("/pages/{pid}"),
+                let href = match row_page {
+                    Some(pid) => format!("/pages/{pid}"),
                     _ => format!("wikilink:{text}"),
                 };
                 t.marks.push(wikicraft_doc_model::Mark::new("link").attr("href", href));
@@ -631,9 +633,8 @@ async fn import_markdown(state: &AppState, user: &User, path: &std::path::Path, 
             .map(|(i, r)| {
                 let cells = (0..width).map(|c| {
                     let text = r.get(c).map(String::as_str).unwrap_or("").trim();
-                    let link =
-                        i > 0 && c == 0 && (title_index.contains_key(&text.to_lowercase()) || matches!(row_pages.get(&text.to_lowercase()), Some(Some(_))));
-                    let cell = cell(if i == 0 { nodes::TABLE_HEADER } else { nodes::TABLE_CELL }, text, link);
+                    let link = i > 0 && c == 0 && (title_index.contains_key(&text.to_lowercase()) || page_of_row[i].is_some());
+                    let cell = cell(if i == 0 { nodes::TABLE_HEADER } else { nodes::TABLE_CELL }, text, link, page_of_row[i]);
                     match &widths {
                         Some(w) => cell.attr("colwidth", json!([w[c]])),
                         None => cell,
@@ -676,8 +677,8 @@ async fn import_markdown(state: &AppState, user: &User, path: &std::path::Path, 
         if !row_pages.is_empty() {
             let headers: Vec<String> = rows[0].iter().map(|h| crate::routes::properties::clean_key(h).chars().take(100).collect()).collect();
             let kinds: Vec<&str> = (0..headers.len()).map(|c| column_kind(rows.iter().skip(1).filter_map(|r| r.get(c)).map(|v| v.trim()))).collect();
-            for r in rows.iter().skip(1).take(5000) {
-                let Some(Some(pid)) = r.first().and_then(|t| row_pages.get(&t.trim().to_lowercase())) else { continue };
+            for (r, pid) in rows.iter().zip(&page_of_row).skip(1).take(5000) {
+                let Some(pid) = pid else { continue };
                 let mut seen = std::collections::HashSet::new();
                 let props: Vec<crate::routes::properties::PropertyIn> = headers
                     .iter()
@@ -1343,6 +1344,79 @@ fn column_kind<'a>(values: impl Iterator<Item = &'a str>) -> &'static str {
     "text"
 }
 
+/// How many pairs of rows and pages with the same title `pages_of_rows` compares. Above it, those
+/// that don't have the same values take their pages in order.
+const MAX_ROW_PAIRS: usize = 500 * 500;
+
+/// The page of each row of a Notion database (`None`: no page, or not known which). Rows are
+/// matched by their title; pages of the same title by the `Key: value` lines Notion writes below
+/// it. `pages` has the pages of each title (lowercase) with their files, `text` reads a file.
+fn pages_of_rows<'a>(rows: &[Vec<String>], pages: &HashMap<String, Vec<(Uuid, &str)>>, text: impl Fn(&str) -> std::borrow::Cow<'a, str>) -> Vec<Option<Uuid>> {
+    let mut out = vec![None; rows.len()];
+    let mut same_title: HashMap<String, Vec<usize>> = HashMap::new();
+    for (i, r) in rows.iter().enumerate().skip(1) {
+        let title = r.first().map(|t| t.trim().to_lowercase()).unwrap_or_default();
+        match pages.get(&title).map(Vec::as_slice) {
+            Some([(pid, _)]) => out[i] = Some(*pid),
+            Some(_) => same_title.entry(title).or_default().push(i),
+            None => {}
+        }
+    }
+    for (title, mut same) in same_title {
+        let pages = &pages[&title];
+        // each page's values in the order of the columns
+        let values: Vec<Vec<String>> = pages
+            .iter()
+            .map(|(_, file)| {
+                let text = text(file);
+                let lines: Vec<&str> = text
+                    .lines()
+                    .skip_while(|l| !l.starts_with("# "))
+                    .skip(1)
+                    .skip_while(|l| l.trim().is_empty())
+                    .take_while(|l| !l.trim().is_empty())
+                    .collect();
+                let value = |key: &str| lines.iter().find_map(|l| l.strip_prefix(key.trim())?.strip_prefix(':')).unwrap_or("").trim().to_string();
+                rows[0].iter().skip(1).map(|key| value(key)).collect()
+            })
+            .collect();
+        let row_values =
+            |i: usize| -> Vec<&str> { (1..rows[0].len()).map(|c| rows[i].get(c).and_then(|v| v.trim().lines().next()).unwrap_or("").trim()).collect() };
+        // rows and pages with the same values belong together; several of them in their order
+        let mut exact: HashMap<Vec<&str>, std::collections::VecDeque<usize>> = HashMap::new();
+        for (p, v) in values.iter().enumerate() {
+            exact.entry(v.iter().map(String::as_str).collect()).or_default().push_back(p);
+        }
+        same.retain(|&i| {
+            let page = exact.get_mut(&row_values(i)).and_then(|p| p.pop_front());
+            out[i] = page.map(|p| pages[p].0);
+            page.is_none()
+        });
+        let mut left: Vec<usize> = exact.into_values().flatten().collect();
+        left.sort_unstable();
+        if same.len() * left.len() > MAX_ROW_PAIRS {
+            for (i, p) in same.into_iter().zip(left) {
+                out[i] = Some(pages[p].0);
+            }
+            continue;
+        }
+        // the others by how many of their columns have the same value, the best pairs first
+        let mut pairs: Vec<(usize, usize, usize)> = Vec::with_capacity(same.len() * left.len());
+        for &i in &same {
+            let row = row_values(i);
+            pairs.extend(left.iter().map(|&p| (row.iter().zip(&values[p]).filter(|(a, b)| *a == b).count(), i, p)));
+        }
+        pairs.sort_by_key(|&(score, i, p)| (std::cmp::Reverse(score), i, p));
+        let mut taken = std::collections::HashSet::new();
+        for (_, i, p) in pairs {
+            if out[i].is_none() && taken.insert(p) {
+                out[i] = Some(pages[p].0);
+            }
+        }
+    }
+    out
+}
+
 /// Whether a paragraph is only `Key: value` pairs for the given keys (Notion's property lines
 /// under a database row's title; soft line breaks became spaces).
 fn is_property_lines(text: &str, keys: &[String]) -> bool {
@@ -1441,6 +1515,44 @@ fn normalize_path(p: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rows_with_the_same_title() {
+        let ids: Vec<Uuid> = (0..6).map(|_| Uuid::now_v7()).collect();
+        let files = HashMap::from([
+            ("b1", "# Order\n\nStatus: Open\nCity: Rome\n\nCity: Oslo\n"),
+            ("b2", "# Order\n\nStatus: Open\nCity: Oslo\n"),
+            ("b3", "# Order\n\nStatus: Done\n\nText\n"),
+            ("t1", "# Twin\n\nStatus: Open\n"),
+            ("t2", "# Twin\n\nStatus: Open\n"),
+        ]);
+        let pages = HashMap::from([
+            ("paint".to_string(), vec![(ids[0], "a")]),
+            ("order".to_string(), vec![(ids[1], "b1"), (ids[2], "b2"), (ids[3], "b3")]),
+            ("twin".to_string(), vec![(ids[4], "t1"), (ids[5], "t2")]),
+        ]);
+        let csv = "Name,Status,City\nOrder,Done,\nTwin,Open,\nOrder,Open,Oslo\nPaint,Open,\nOrder,Open,Rome\nTwin,Open,\nOther,Open,\nOrder,Late,Bern\n";
+        let got = pages_of_rows(&parse_csv(csv), &pages, |f| files[f].into());
+        assert_eq!(got, [None, Some(ids[3]), Some(ids[4]), Some(ids[2]), Some(ids[0]), Some(ids[1]), Some(ids[5]), None, None]);
+    }
+
+    /// Comparing every row with every page would take minutes and gigabytes here.
+    #[test]
+    fn many_rows_with_the_same_title() {
+        let n = 20_000;
+        let ids: Vec<Uuid> = (0..n).map(|_| Uuid::now_v7()).collect();
+        let names: Vec<String> = (0..n).map(|i| i.to_string()).collect();
+        let pages = HashMap::from([("untitled".to_string(), ids.iter().copied().zip(names.iter().map(String::as_str)).collect::<Vec<_>>())]);
+        let row = |values: [String; 2]| vec!["Untitled".to_string(), values[0].clone(), values[1].clone()];
+        let header = vec!["Name".to_string(), "Number".to_string(), "City".to_string()];
+        // the rows in the opposite order of their pages
+        let rows: Vec<Vec<String>> = std::iter::once(header.clone()).chain((0..n).rev().map(|i| row([i.to_string(), "Oslo".into()]))).collect();
+        let got = pages_of_rows(&rows, &pages, |f| format!("# Untitled\n\nNumber: {f}\nCity: Oslo\n").into());
+        assert!(got[0].is_none() && got[1..].iter().zip(ids.iter().rev()).all(|(a, b)| a.as_ref() == Some(b)));
+        // no row has the values of a page
+        let got = pages_of_rows(&rows, &pages, |f| format!("# Untitled\n\nNumber: {f}\nCity: Rome\n").into());
+        assert!(got[1..].iter().zip(&ids).all(|(a, b)| a.as_ref() == Some(b)));
+    }
 
     #[test]
     fn line_breaks_in_table_cells() {

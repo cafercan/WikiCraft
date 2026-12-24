@@ -169,6 +169,35 @@ async fn notion_folders_without_ids_belong_to_their_page() {
     assert!(text.contains("Details.") && !text.contains("Status:"), "{text}");
 }
 
+/// Rows of a database with the same title: each links to its own page and gives it its properties.
+#[tokio::test(flavor = "multi_thread")]
+async fn rows_with_the_same_title_lead_to_their_own_pages() {
+    let app = common::spawn().await;
+    let owner = app.setup().await;
+    app.post(&owner, "/spaces", json!({"key": "ROWS", "name": "Rows"})).await;
+    let id = |c: &str| c.repeat(32);
+    let export = zip(&[
+        (&format!("Orders {}.csv", id("a")), b"Name,Status,City\nOrder,Done,Oslo\nOrder,Open,Rome\n"),
+        (&format!("Orders/Order {}.md", id("1")), b"# Order\n\nStatus: Open\nCity: Rome\n\nFrom Rome.\n"),
+        (&format!("Orders/Order {}.md", id("2")), b"# Order\n\nStatus: Done\nCity: Oslo\n\nFrom Oslo.\n"),
+    ]);
+    let form = reqwest::multipart::Form::new().text("spaceKey", "ROWS").part("file", reqwest::multipart::Part::bytes(export).file_name("export.zip"));
+    let r = owner.post(app.url("/imports/markdown")).multipart(form).send().await.unwrap();
+    assert_eq!(r.status(), 201, "{}", r.text().await.unwrap());
+    let (_, tree) = app.get(&owner, "/spaces/ROWS/tree").await;
+    let db = tree["nodes"].as_array().unwrap().iter().find(|n| n["title"] == "Orders").unwrap()["id"].as_str().unwrap();
+    let (_, db) = app.get(&owner, &format!("/pages/{db}")).await;
+    let rows = db["content"]["content"][0]["content"].as_array().unwrap();
+    for (row, city) in rows[1..].iter().zip(["Oslo", "Rome"]) {
+        let href = row["content"][0]["content"][0]["content"][0]["marks"][0]["attrs"]["href"].as_str().unwrap();
+        let (_, page) = app.get(&owner, href).await;
+        let text = page["content"].to_string();
+        assert!(text.contains(&format!("From {city}.")) && !text.contains("Status:"), "{city}: {text}");
+        let (_, props) = app.get(&owner, &format!("{href}/properties")).await;
+        assert!(props.to_string().contains(city), "{city}: {props}");
+    }
+}
+
 /// Notion writes line breaks inside table cells as they are.
 #[tokio::test(flavor = "multi_thread")]
 async fn line_breaks_in_table_cells_keep_the_table() {
