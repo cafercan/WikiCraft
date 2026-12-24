@@ -155,6 +155,40 @@ async fn block_ids() {
     assert!(html.contains(&format!("<p id=\"block-{block}\">Last paragraph.</p>")), "{html}");
 }
 
+/// The editor keeps a paragraph below a table or a list at the end of a page. The server adds it
+/// when the page is opened: looking at a page must not create a version.
+#[tokio::test(flavor = "multi_thread")]
+async fn opening_a_page_that_ends_with_a_table_is_not_an_edit() {
+    use wikicraft_doc_model::{blocks, ydoc};
+    let app = common::spawn().await;
+    let owner = app.setup().await;
+    app.post(&owner, "/spaces", json!({"key": "TAIL", "name": "Tail"})).await;
+    let (_, t) = app.post(&owner, "/me/tokens", json!({"name": "ws"})).await;
+    let token = t["token"].as_str().unwrap();
+    for (title, md, blocks_after) in [("Table", "| a | b |\n|---|---|\n| 1 | 2 |", 2), ("List", "Intro\n\n- one\n- two", 3), ("Text", "Only text", 1)] {
+        let (st, page) = app.post(&owner, "/pages", json!({"spaceKey": "TAIL", "title": title, "markdown": md})).await;
+        assert_eq!(st, 201, "{page}");
+        let id = page["id"].as_str().unwrap().to_string();
+        sqlx::query("UPDATE pages SET updated_at = '2020-01-01T00:00:00Z' WHERE id = $1::uuid").bind(&id).execute(&app.state.db).await.unwrap();
+
+        let peer = Peer::connect(&app.base, &id, token).await;
+        let mut seen = ydoc::doc_to_pm(&peer.doc);
+        assert_eq!(seen.content.len(), blocks_after, "{title}: {}", seen.to_json());
+        assert_eq!(seen.content.last().unwrap().kind, "paragraph", "{title}: nothing left for the editor to add");
+        assert_eq!(blocks::ensure_ids(&mut seen), 0, "{title}: the new block has an id");
+        drop(peer);
+        wikicraft::collab::flush_all(&app.state).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let (versions, updated): (i64, chrono::DateTime<chrono::Utc>) =
+            sqlx::query_as("SELECT (SELECT count(*) FROM page_versions WHERE page_id = p.id), updated_at FROM pages p WHERE id = $1::uuid")
+                .bind(&id)
+                .fetch_one(&app.state.db)
+                .await
+                .unwrap();
+        assert_eq!((versions, updated.to_rfc3339().as_str()), (1, "2020-01-01T00:00:00+00:00"), "{title}: not an edit");
+    }
+}
+
 /// An imported author (placeholder) merged into the real person: authorship, likes,
 /// permissions, mentions (stored and in an open editing session) and the Confluence account
 /// mapping move over; the placeholder disappears.
