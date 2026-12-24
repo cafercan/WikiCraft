@@ -485,7 +485,7 @@ async fn import_markdown(state: &AppState, user: &User, path: &std::path::Path, 
         let is_word = from_word.is_some();
         let imported = match from_word {
             Some((title, doc)) => markdown::MarkdownImport { doc, title, front_matter: None },
-            None => markdown::markdown_to_pm(&String::from_utf8_lossy(data)),
+            None => markdown::markdown_to_pm(&join_table_rows(&String::from_utf8_lossy(data))),
         };
         let own_dir = if dir.is_empty() { stem.to_string() } else { format!("{dir}/{stem}") };
         // README/index inside a folder, or "Page.md" next to "Page/" (Notion, Obsidian, Docusaurus)
@@ -1013,6 +1013,102 @@ fn local_target(dir: &str, href: &str) -> String {
     normalize_path(&if dir.is_empty() { decoded } else { format!("{dir}/{decoded}") })
 }
 
+/// The most lines a table row can take in `join_table_rows`, so that its work stays in
+/// proportion to the size of the file.
+const MAX_ROW_LINES: usize = 50;
+
+/// Notion writes a line break inside a table cell as it is, which ends the table row (and often
+/// the table) in Markdown. Such lines are joined with `<br>`: a row goes on until it has as many
+/// cells as the line below the header (`| --- | --- |`), for at most `MAX_ROW_LINES` lines.
+/// Everything else stays as it is.
+fn join_table_rows(text: &str) -> std::borrow::Cow<'_, str> {
+    // cell borders: `|`, but not `\|`
+    let pipes = |l: &str| {
+        let mut escaped = false;
+        l.chars()
+            .filter(|&c| {
+                let border = c == '|' && !escaped;
+                escaped = c == '\\' && !escaped;
+                border
+            })
+            .count()
+    };
+    let starts = |l: &str| l.trim_start().starts_with('|');
+    let ends = |l: &str| l.trim_end().ends_with('|');
+    let delimiter = |l: &str| {
+        let l = l.trim();
+        l.len() > 2
+            && l.starts_with('|')
+            && l.ends_with('|')
+            && l[1..l.len() - 1].split('|').all(|c| c.contains('-') && c.trim().trim_matches(':').chars().all(|c| c == '-'))
+    };
+    // the end of the row that starts at `from`, if it takes more than one line
+    let row_end = |lines: &[&str], from: usize, borders: usize| -> Option<usize> {
+        let mut n = pipes(lines[from]);
+        for to in from + 1..lines.len().min(from + MAX_ROW_LINES) {
+            let l = lines[to];
+            // two short rows, or a complete one, are rows of their own
+            if n >= borders || l.trim().is_empty() || (starts(l) && (ends(lines[to - 1]) || pipes(l) >= borders)) {
+                return None;
+            }
+            n += pipes(l);
+            if n == borders && ends(l) {
+                return Some(to);
+            }
+        }
+        None
+    };
+
+    let lines: Vec<&str> = text.lines().collect();
+    let mut out: Vec<std::borrow::Cow<str>> = Vec::with_capacity(lines.len());
+    let (mut changed, mut fence, mut i) = (false, None, 0);
+    // where the current block of lines without a blank one starts in `lines` and `out`
+    let mut block = (0, 0);
+    while i < lines.len() {
+        let l = lines[i];
+        let mark = ["```", "~~~"].into_iter().find(|m| l.trim_start().starts_with(m));
+        if mark.is_some() && (fence.is_none() || fence == mark) {
+            fence = if fence.is_none() { mark } else { None };
+        }
+        if fence.is_some() || mark.is_some() || l.trim().is_empty() {
+            out.push(l.into());
+            i += 1;
+            block = (i, out.len());
+            continue;
+        }
+        if !delimiter(l) {
+            out.push(l.into());
+            i += 1;
+            continue;
+        }
+        let borders = pipes(l);
+        // the header's own lines
+        if let Some(h) = (block.0.max(i.saturating_sub(MAX_ROW_LINES))..i.saturating_sub(1))
+            .rev()
+            .find(|&h| starts(lines[h]) && row_end(&lines[..i], h, borders) == Some(i - 1))
+        {
+            out.truncate(block.1 + (h - block.0));
+            out.push(lines[h..i].iter().map(|l| l.trim()).collect::<Vec<_>>().join("<br>").into());
+            changed = true;
+        }
+        out.push(l.into());
+        i += 1;
+        while i < lines.len() && starts(lines[i]) {
+            let end = row_end(&lines, i, borders);
+            match end {
+                Some(e) => {
+                    out.push(lines[i..=e].iter().map(|l| l.trim()).collect::<Vec<_>>().join("<br>").into());
+                    changed = true;
+                }
+                None => out.push(lines[i].into()),
+            }
+            i = end.unwrap_or(i) + 1;
+        }
+        block = (i, out.len());
+    }
+    if changed { (out.join("\n") + "\n").into() } else { text.into() }
+}
+
 /// Removes the 32-hex-digit id Notion appends to every file and folder name.
 fn clean_name(name: &str) -> String {
     let n = name.trim();
@@ -1345,6 +1441,46 @@ fn normalize_path(p: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn line_breaks_in_table_cells() {
+        let j = |s: &str| join_table_rows(s).into_owned();
+        // in a row, in several cells, and right after a cell border
+        assert_eq!(
+            j("| A | B |\n| --- | --- |\n| one\ntwo | x |\n| y | three\nfour |\n| z |\nfive |\n\nText\n"),
+            "| A | B |\n| --- | --- |\n| one<br>two | x |\n| y | three<br>four |\n| z |<br>five |\n\nText\n"
+        );
+        // in the header, below a line of text
+        assert_eq!(j("Text\n| A\n(mm) | B |\n| --- | --- |\n| 1 | 2 |\n"), "Text\n| A<br>(mm) | B |\n| --- | --- |\n| 1 | 2 |\n");
+        // escaped borders don't count
+        assert_eq!(j("| A | B |\n| --- | --- |\n| a \\| b\nc | d |\n"), "| A | B |\n| --- | --- |\n| a \\| b<br>c | d |\n");
+        for same in [
+            "| A | B |\n| --- | --- |\n| 1 | 2 |\nText | with | borders |\n",
+            // short rows and rows without the last border
+            "| A | B | C |\n| --- | --- | --- |\n| 1 |\n| 2 |\n| 3 | 4\n| 5 | 6 | 7 |\n",
+            "```\n| A | B |\n| --- | --- |\n| one\ntwo | x |\n```\n",
+            "| A | B |\n| --- | --- |\n| never closed\n\nText | x |\n",
+            "A | B\n--- | ---\n1 | 2\n",
+            "No table | here\n",
+        ] {
+            assert_eq!(j(same), same);
+        }
+        // a row can take 50 lines, not more
+        let row = |lines: usize| format!("| A | B |\n| --- | --- |\n| a{} | x |\n", "\na".repeat(lines - 1));
+        assert_eq!(j(&row(50)).lines().count(), 3);
+        assert_eq!(j(&row(51)), row(51));
+    }
+
+    /// Without `MAX_ROW_LINES`, the time for these grows with the square of their length: this
+    /// test would take hours.
+    #[test]
+    fn long_blocks_of_open_table_rows() {
+        let n = 500_000;
+        let (open, delimiter) = ("| a\n".repeat(n), "|-".repeat(2 * n) + "|\n");
+        for text in [format!("{open}{delimiter}"), format!("{delimiter}{open}")] {
+            assert!(join_table_rows(&text) == text);
+        }
+    }
 
     #[test]
     fn notion_names_and_csv() {
