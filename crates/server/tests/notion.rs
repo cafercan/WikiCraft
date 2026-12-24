@@ -169,6 +169,30 @@ async fn notion_folders_without_ids_belong_to_their_page() {
     assert!(text.contains("Details.") && !text.contains("Status:"), "{text}");
 }
 
+/// Notion writes line breaks inside table cells as they are.
+#[tokio::test(flavor = "multi_thread")]
+async fn line_breaks_in_table_cells_keep_the_table() {
+    let app = common::spawn().await;
+    let owner = app.setup().await;
+    app.post(&owner, "/spaces", json!({"key": "CELLS", "name": "Table cells"})).await;
+    let export = zip(&[(
+        &format!("Limits {}.md", "1".repeat(32)),
+        b"# Limits\n\n| Test\n(step) | Limit |\n| --- | --- |\n| First\nsecond line | 5 V |\n| Last | **3 V**\n- idle |\n\nAfter.\n",
+    )]);
+    let form = reqwest::multipart::Form::new().text("spaceKey", "CELLS").part("file", reqwest::multipart::Part::bytes(export).file_name("export.zip"));
+    let r = owner.post(app.url("/imports/markdown")).multipart(form).send().await.unwrap();
+    assert_eq!(r.status(), 201, "{}", r.text().await.unwrap());
+    let (_, tree) = app.get(&owner, "/spaces/CELLS/tree").await;
+    let id = tree["nodes"].as_array().unwrap().iter().find(|n| n["title"] == "Limits").unwrap()["id"].as_str().unwrap();
+    let (_, page) = app.get(&owner, &format!("/pages/{id}")).await;
+    let blocks = page["content"]["content"].as_array().unwrap();
+    assert_eq!(blocks.iter().map(|b| b["type"].as_str().unwrap()).collect::<Vec<_>>(), ["table", "paragraph"], "{blocks:?}");
+    let rows = blocks[0]["content"].as_array().unwrap();
+    assert_eq!(rows.iter().map(|r| r["content"].as_array().unwrap().len()).collect::<Vec<_>>(), [2, 2, 2], "{rows:?}");
+    let first = rows[1]["content"][0].to_string();
+    assert!(first.contains("First") && first.contains("hardBreak") && first.contains("second line"), "{first}");
+}
+
 /// Pages and databases of the same name share a folder without an id.
 #[tokio::test(flavor = "multi_thread")]
 async fn notion_shared_folders_go_to_the_right_page() {
