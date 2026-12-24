@@ -13,6 +13,7 @@ export class TableScrollbar {
   private frame = 0
   private drag: { x: number; left: number } | null = null
   private active = false
+  private layout: ResizeObserver | null = null
 
   constructor(private wrapper: HTMLElement) {
     this.bar.className = 'table-scrollbar'
@@ -35,6 +36,9 @@ export class TableScrollbar {
         // capture: the page scrolls in an element of its own, and the table in its wrapper
         window.addEventListener('scroll', this.schedule, { capture: true, passive: true })
         window.addEventListener('resize', this.schedule)
+        // text above the table changes: the page (and one this page is included in) gets taller
+        this.layout = new ResizeObserver(this.schedule)
+        for (let el = this.wrapper.closest('.ProseMirror'); el; el = el.parentElement?.closest('.ProseMirror') ?? null) this.layout.observe(el)
       } else this.detach()
     }
     if (active) this.schedule()
@@ -51,6 +55,8 @@ export class TableScrollbar {
     this.drag = null
     window.removeEventListener('scroll', this.schedule, { capture: true })
     window.removeEventListener('resize', this.schedule)
+    this.layout?.disconnect()
+    this.layout = null
     this.bar.remove()
   }
 

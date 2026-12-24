@@ -360,6 +360,59 @@ test('with fixed column widths, resizing a column resizes the table', async ({ b
   await ctx.close()
 })
 
+test('a table wider than the page has a scrollbar that stays in view', async ({ browser }) => {
+  const ctx = await browser.newContext({ storageState: ownerState })
+  const page = await ctx.newPage()
+  await page.goto('/spaces/PRODUCT')
+  const id = await page.evaluate(async () => {
+    const p = (text: string) => ({ type: 'paragraph', content: [{ type: 'text', text }] })
+    const table = (rows: number, cols: number) => ({
+      type: 'table',
+      content: Array.from({ length: rows }, (_, r) => ({
+        type: 'tableRow',
+        content: Array.from({ length: cols }, (_, c) => ({ type: r ? 'tableCell' : 'tableHeader', attrs: { colwidth: [200] }, content: [p(`r${r}c${c}`)] })),
+      })),
+    })
+    const content = { type: 'doc', content: [p('Above'), table(5, 12), p('Between'), table(60, 12), p('Below'), table(2, 2), p('End')] }
+    const r = await fetch('/api/pages', { method: 'POST', headers: { 'content-type': 'application/json', 'x-wikicraft': '1' }, body: JSON.stringify({ spaceKey: 'PRODUCT', title: 'Wide tables', content }) })
+    return (await r.json()).id as string
+  })
+  await page.goto(`/pages/${id}`)
+  const editor = page.locator('.ProseMirror[contenteditable="true"]')
+  await expect(editor).toBeVisible({ timeout: 20_000 })
+  // the small table has none
+  const bars = page.locator('.table-scrollbar')
+  await expect(bars).toHaveCount(2)
+  const short = editor.locator('.tableWrapper').first()
+  const long = editor.locator('.tableWrapper').nth(1)
+  const gap = async () => (await bars.first().boundingBox())!.y - (await short.boundingBox().then((b) => b!.y + b!.height))
+  await expect.poll(async () => Math.abs(await gap())).toBeLessThan(2)
+
+  // it follows when the text above grows
+  await editor.getByText('Above').click()
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Enter')
+  await expect.poll(async () => Math.abs(await gap())).toBeLessThan(2)
+
+  // the long table goes on below the window: its scrollbar is at the bottom of it, and can be dragged
+  await editor.getByText('Between').evaluate((el) => el.scrollIntoView({ block: 'center' }))
+  await expect(bars.nth(1)).toBeVisible()
+  const box = (await bars.nth(1).boundingBox())!
+  expect(Math.round(box.y + box.height)).toBe(page.viewportSize()!.height)
+  const thumb = (await bars.nth(1).locator('.table-scrollbar-thumb').boundingBox())!
+  await page.mouse.move(thumb.x + 10, thumb.y + 4)
+  await page.mouse.down()
+  await page.mouse.move(thumb.x + 2000, thumb.y + 4, { steps: 5 })
+  await page.mouse.up()
+  expect(await long.evaluate((el) => el.scrollWidth - el.clientWidth - el.scrollLeft)).toBeLessThan(2)
+  expect(await short.evaluate((el) => el.scrollLeft)).toBe(0)
+
+  // gone with the page
+  await page.getByRole('link', { name: 'Product', exact: false }).first().click()
+  await expect(bars).toHaveCount(0)
+  await ctx.close()
+})
+
 test('whiteboards open directly from Create and the page tree', async ({ browser }) => {
   const ctx = await browser.newContext({ storageState: ownerState })
   const page = await ctx.newPage()
