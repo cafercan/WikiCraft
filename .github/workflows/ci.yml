@@ -33,7 +33,12 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Real Confluence exports (optional fixtures)
-        run: ./research/confluence-import/fetch_fixtures.sh || echo "fixtures unavailable, import tests will skip"
+        # half a download must not stay: the tests skip only when a fixture isn't there at all
+        run: |
+          ./research/confluence-import/fetch_fixtures.sh || {
+            echo "fixtures unavailable, import tests will skip"
+            rm -rf research/confluence-import/fixtures
+          }
       - name: XWiki's Confluence importer test corpus (LGPL, edge cases)
         run: ./research/confluence-import/fetch_xwiki_corpus.sh
       - run: cargo test --workspace
