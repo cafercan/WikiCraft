@@ -186,8 +186,13 @@ test('the link dialog links pages, files and headings, and sets the link text (#
   }
 
   // a page found by search, limited to its space; without a text its title is shown
-  await editor.getByText('here').click()
-  await page.keyboard.press('End')
+  // right after loading, the editor can have focus before the click has moved its cursor
+  await expect(async () => {
+    await editor.getByText('here').click()
+    await page.keyboard.press('End')
+    const at = await editor.evaluate((el) => (el as unknown as { editor: { state: { selection: { $from: { parent: { textContent: string } } } } } }).editor.state.selection.$from.parent.textContent)
+    expect(at).toBe('See bold words here')
+  }).toPass({ timeout: 10_000 })
   await page.keyboard.press('Enter')
   await openDialog()
   await dialog.getByRole('button', { name: 'Pages' }).click()
