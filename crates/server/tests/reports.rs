@@ -258,6 +258,20 @@ async fn typed_page_properties_panel_search_and_reports() {
     assert_eq!(titles_where("Effort < 10; Status != Done").await, vec!["Borealis"]);
     assert_eq!(titles_where("Due < 2027-01-01").await, vec!["Apollo"]);
     assert_eq!(titles_where("Lead ~ rit").await, vec!["Apollo"]);
+    // only the pages below one page
+    let (_, home) = app.post(&owner, "/pages", json!({"spaceKey": "PRJ", "title": "Projects"})).await;
+    let home = home["id"].as_str().unwrap();
+    let (_, sub) = app.post(&owner, "/pages", json!({"spaceKey": "PRJ", "title": "Cygnus", "parentId": home})).await;
+    app.put(
+        &owner,
+        &format!("/pages/{}/properties", sub["id"].as_str().unwrap()),
+        json!({"properties": [{"key": "Status", "type": "select", "value": "Open"}]}),
+    )
+    .await;
+    let (_, r) = app.get(&member, &format!("/reports/properties?parent={home}")).await;
+    let below: Vec<&str> = r["rows"].as_array().unwrap().iter().map(|x| x["page"]["title"].as_str().unwrap()).collect();
+    assert_eq!(below, ["Cygnus"]);
+
     // with a label, the Confluence-style report keeps working alongside typed properties
     app.put(&owner, &format!("/pages/{}/labels", ids["Borealis"]), json!({"labels": ["project"]})).await;
     let (_, r) = app.get(&member, "/reports/properties?labels=project").await;

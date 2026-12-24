@@ -6125,6 +6125,13 @@ paths:
         required: false
         description: conditions such as Status = Done; Effort >= 3 (=, !=, ~ contains, <, <=, >, >=)
         schema: *id001
+      - name: parent
+        in: query
+        required: false
+        description: only the pages directly below this one (page id)
+        schema:
+          type: string
+          format: uuid
       - name: max
         in: query
         required: false

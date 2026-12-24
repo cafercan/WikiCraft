@@ -3,14 +3,15 @@
 // macros keep the placeholder view.
 
 import { t as tr } from '../i18n'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from 'react-router-dom'
-import { CalendarRange, CheckSquare, CircleDot, Clock, Download, ExternalLink, FilePlus2, FileText, ListTree, Milestone, Paperclip, Puzzle, Search, SlidersHorizontal, Table2, Tag } from 'lucide-react'
+import { ArrowLeft, ArrowUpDown, CalendarRange, CheckSquare, ChevronRight, CircleDot, Clock, Columns3, Download, ExternalLink, Eye, EyeOff, FilePlus2, FileText, GripVertical, List, ListFilter, ListTree, Milestone, MoreHorizontal, Paperclip, Plus, Puzzle, Search, SlidersHorizontal, Table2, Tag, Trash2, X } from 'lucide-react'
 import TemplatePicker from '../components/TemplatePicker'
 import { useToast } from '../ui'
 import { api, formatBytes, formatDate, formatDateOnly, type Attachment, type Page, type PageProperty } from '../api'
 import { PropertyValue } from '../components/PageProperties'
+import { LineIcon, parseSymbol } from '../icons'
 
 type Params = Record<string, string>
 
@@ -18,6 +19,7 @@ interface ReportPage {
   id: string
   title: string
   kind: string
+  icon?: string | null
   spaceKey: string
   spaceName: string
   updatedAt: string
@@ -122,41 +124,370 @@ function PageList({ params, page, mode }: { params: Params; page: Page | undefin
   )
 }
 
-function PropertiesReport({ params, page, onParams }: { params: Params; page: Page | undefined; onParams?: (p: Params) => void }) {
+interface ReportRow {
+  page: ReportPage
+  properties: Record<string, string>
+  values?: Record<string, PageProperty>
+}
+
+/** A property by its name, in any case. */
+const find = <T,>(m: Record<string, T> | undefined, col: string): T | undefined => (m ? m[col] ?? Object.entries(m).find(([k]) => k.toLowerCase() === col.toLowerCase())?.[1] : undefined)
+
+const BOARD_COLORS = ['gray', 'brown', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink', 'red']
+
+/** Same value, same colour; common states get the colour people expect. */
+function boardColor(v: string) {
+  const s = v.toLowerCase().replace(/[^\p{L}\p{N} -]/gu, '').trim()
+  if (/^(done|completed?|closed|approved|finished|resolved|low)$/.test(s)) return 'green'
+  if (/^(in progress|doing|active|started|in review)$/.test(s)) return 'blue'
+  if (/^(to[ -]?do|open|not started|backlog|new|planned)$/.test(s)) return 'gray'
+  if (/^(medium|waiting|on hold|paused)$/.test(s)) return 'yellow'
+  if (/^(blocked|overdue|failed|rejected|critical|high)$/.test(s)) return 'red'
+  let h = 0
+  for (const c of s) h = (h * 31 + c.charCodeAt(0)) >>> 0
+  return BOARD_COLORS[1 + (h % (BOARD_COLORS.length - 1))]
+}
+
+function BoardTag({ text, color, dot }: { text: string; color?: string; dot?: boolean }) {
+  return <span className="board-tag" data-color={color ?? boardColor(text)}>{dot && <i aria-hidden="true" />}{text}</span>
+}
+
+const parts = (text: string) => text.split(/,\s+/).map((p) => p.trim()).filter(Boolean)
+
+/** Does this property hold lists of labels, like `Ann, Ben`? (There is no type for them.) */
+function isList(rows: ReportRow[], col: string) {
+  let several = false
+  for (const r of rows) {
+    const kind = find(r.values, col)?.type
+    if (kind && kind !== 'text') return false
+    const all = parts(find(r.properties, col) ?? '')
+    if (all.some((p) => p.length > 60)) return false
+    several ||= all.length > 1
+  }
+  return several
+}
+
+/** The colour of a property's value, if a board of the report sets one. */
+type LabelColors = (property: string, value: string) => string | undefined
+
+/** A property's value in a report: labels for select properties and lists. */
+function ReportValue({ row, col, list, short, colors }: { row: ReportRow; col: string; list: boolean; short?: boolean; colors: LabelColors }) {
+  const prop = find(row.values, col)
+  const text = find(row.properties, col) ?? ''
+  if (text && prop?.type === 'select') return <BoardTag text={text} color={colors(col, text)} />
+  if (text && (list || (short && (!prop || prop.type === 'text') && parts(text).every((p) => p.length <= 32)))) return <>{parts(text).map((p, i) => <BoardTag key={i} text={p} color={colors(col, p)} />)}</>
+  return prop && prop.value !== null ? <PropertyValue prop={prop} /> : <>{text}</>
+}
+
+const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
+
+/** How the parameters name the column of pages without a value. */
+const NO_VALUE = '@none'
+
+/** The columns a page is in: one, or one for each label of a list. */
+function valuesOf(r: ReportRow, group: string, list: boolean) {
+  const text = find(r.properties, group) ?? ''
+  return list && text ? parts(text) : [text]
+}
+
+/** The board's columns: `first` (each may end in `:colour`), then the other values in use. */
+function boardColumns(rows: ReportRow[], group: string, first: string[]) {
+  const columns = first.map((f) => {
+    const color = BOARD_COLORS.find((c) => f.toLowerCase().endsWith(`:${c}`))
+    const name = color ? f.slice(0, -color.length - 1).trim() : f
+    return same(name, NO_VALUE) ? { name: '', color: color ?? 'gray' } : { name, color: color ?? boardColor(name) }
+  })
+  const list = isList(rows, group)
+  const values = rows.flatMap((r) => valuesOf(r, group, list))
+  for (const v of [...new Set(values)].sort((a, b) => Number(!a) - Number(!b) || a.localeCompare(b, undefined, { numeric: true }))) {
+    if (!columns.some((c) => same(c.name, v))) columns.push({ name: v, color: v ? boardColor(v) : 'gray' })
+  }
+  return columns
+}
+
+/** Rows in the order of a property; pages without it come last. */
+function sortRows(rows: ReportRow[], by: string, reverse: boolean) {
+  if (!by) return rows
+  const val = (r: ReportRow) => {
+    const typed = find(r.values, by)
+    return typed && (typed.type === 'date' || typed.type === 'number') && typed.value !== null ? String(typed.value) : find(r.properties, by) ?? ''
+  }
+  return [...rows].sort((a, b) => {
+    const [x, y] = [val(a), val(b)]
+    if (!x || !y) return Number(!x) - Number(!y)
+    return x.localeCompare(y, undefined, { numeric: true }) * (reverse ? -1 : 1)
+  })
+}
+
+/** A properties report as a board: a column for each value of the property `group`. Moving a
+ *  card to another column gives its page that value. `first` orders the columns and can give
+ *  them a colour (`Done:green`). */
+function PropertiesBoard({ rows, group, first, hidden, hideEmpty, fields, colors, addUnder, onColumns, queryKey }: { rows: ReportRow[]; group: string; first: string[]; hidden: string[]; hideEmpty: boolean; fields: string[]; colors: LabelColors; addUnder?: Page; onColumns?: (columns: BoardColumn[]) => void; queryKey: unknown[] }) {
+  const qc = useQueryClient()
+  const toast = useToast()
+  const [over, setOver] = useState<string | null>(null)
+  const [dragged, setDragged] = useState<{ id: string; from: string } | null>(null)
+  const [adding, setAdding] = useState<string | null>(null)
+  const list = isList(rows, group)
+  const isIn = (r: ReportRow, name: string) => valuesOf(r, group, list).some((v) => same(v, name))
+  const lists = new Set(fields.filter((f) => isList(rows, f)))
+  const columns = boardColumns(rows, group, first)
+  const names = columns.map((c) => c.name)
+  const [draggedCol, setDraggedCol] = useState<string | null>(null)
+  const moveCol = (to: string) => {
+    if (draggedCol !== null && draggedCol !== to) onColumns?.(placed(columns, names.indexOf(draggedCol), names.indexOf(to)))
+  }
+  const shown = columns.filter((c) => !hidden.some((h) => same(h, c.name || NO_VALUE)) && !(hideEmpty && !rows.some((r) => isIn(r, c.name))))
+  // people, linked pages and values from a table in the page can't be set by moving a card
+  const movable = (r: ReportRow) => {
+    const kind = find(r.values, group)?.type
+    return kind === 'select' || kind === 'text' || (!kind && isIn(r, ''))
+  }
+  const move = async (id: string, from: string, to: string) => {
+    const row = rows.find((r) => r.page.id === id)
+    if (!row || !movable(row) || same(from, to)) return
+    // in a list, only the label of the column the card comes from changes
+    const value = list && to ? [...valuesOf(row, group, list).filter((v) => v && !same(v, from) && !same(v, to)), to].join(', ') : to || null
+    const type = rows.map((r) => find(r.values, group)?.type).find((t) => t === 'select' || t === 'text') ?? 'select'
+    try {
+      const { properties } = await api.get<{ properties: PageProperty[] }>(`/pages/${id}/properties`)
+      const next = properties.map((p) => ({ key: p.key, type: p.type, value: same(p.key, group) ? value : p.value }))
+      if (!next.some((p) => same(p.key, group))) next.push({ key: group, type, value })
+      await api.put(`/pages/${id}/properties`, { properties: next })
+      qc.invalidateQueries({ queryKey: ['page', id] })
+    } catch (e) {
+      toast(e instanceof Error ? e.message : tr('error'))
+    }
+    await qc.invalidateQueries({ queryKey })
+  }
+  const add = async (title: string, value: string) => {
+    setAdding(null)
+    if (!title.trim() || !addUnder) return
+    try {
+      const { id } = await api.post<{ id: string }>('/pages', { spaceKey: addUnder.spaceKey, title: title.trim(), parentId: addUnder.id })
+      const type = rows.map((r) => find(r.values, group)?.type).find((t) => t === 'select' || t === 'text') ?? 'select'
+      await api.put(`/pages/${id}/properties`, { properties: [{ key: group, type, value: value || null }] })
+      qc.invalidateQueries({ queryKey: ['tree'] })
+    } catch (e) {
+      toast(e instanceof Error ? e.message : tr('error'))
+    }
+    await qc.invalidateQueries({ queryKey })
+  }
+  return (
+    <div className="props-board">
+      {shown.map(({ name, color }) => {
+        const cards = rows.filter((r) => isIn(r, name))
+        return (
+          <section
+            key={name}
+            className="props-board-col"
+            aria-label={name || tr('No value')}
+            data-color={color}
+            data-over={over === name || undefined}
+            onDragOver={(e) => { if (dragged || draggedCol !== null) { e.preventDefault(); e.stopPropagation(); setOver(name) } }}
+            onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Element | null)) setOver(null) }}
+            onDrop={(e) => { if (dragged || draggedCol !== null) { e.preventDefault(); e.stopPropagation(); if (dragged) void move(dragged.id, dragged.from, name); else moveCol(name) } setOver(null); setDragged(null); setDraggedCol(null) }}
+          >
+            <header
+              draggable={!!onColumns}
+              onDragStart={(e) => { e.stopPropagation(); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', name); setDraggedCol(name) }}
+              onDragEnd={() => { setDraggedCol(null); setOver(null) }}
+            ><BoardTag text={name || tr('No value')} color={color} dot /><span className="board-count">{cards.length}</span></header>
+            {cards.map((r) => (
+              <div
+                key={r.page.id}
+                className="props-board-card"
+                draggable={movable(r)}
+                onDragStart={(e) => { e.stopPropagation(); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', r.page.title); setDragged({ id: r.page.id, from: name }) }}
+                onDragEnd={() => { setDragged(null); setOver(null) }}
+              >
+                <Link className="board-title" to={`/pages/${r.page.id}`} draggable={false}>
+                  {parseSymbol(r.page.icon) ? <LineIcon group="symbols" name={parseSymbol(r.page.icon)!.name} size={15} /> : <FileText size={15} aria-hidden="true" />}
+                  <span>{r.page.title}</span>
+                </Link>
+                {fields.filter((f) => !same(f, group) && find(r.properties, f)).map((f) => (
+                  <div key={f} className="board-field" title={f} aria-label={`${f}: ${find(r.properties, f)}`} role="group"><ReportValue row={r} col={f} list={lists.has(f)} short colors={colors} /></div>
+                ))}
+                {movable(r) && (
+                  <span className="board-move">
+                    <MoreHorizontal size={15} aria-hidden="true" />
+                    <select aria-label={tr('Move “{title}” to', { title: r.page.title })} title={tr('Move to')} value={name} onChange={(e) => void move(r.page.id, name, e.target.value)}>
+                      {(names.includes('') ? names : [...names, '']).map((n) => <option key={n} value={n}>{n || tr('No value')}</option>)}
+                    </select>
+                  </span>
+                )}
+              </div>
+            ))}
+            {addUnder && name && (adding === name ? (
+              <input
+                className="input"
+                autoFocus
+                aria-label={tr('Title of the new page')}
+                placeholder={tr('Title')}
+                onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); void add(e.currentTarget.value, name) } else if (e.key === 'Escape') setAdding(null) }}
+                onBlur={() => setAdding(null)}
+              />
+            ) : (
+              <button className="board-add" onClick={() => setAdding(name)}><Plus size={14} aria-hidden="true" /> {tr('New page')}</button>
+            ))}
+          </section>
+        )
+      })}
+    </div>
+  )
+}
+
+/** What a view of a properties report sets; the rest (labels, spaces, parent) is shared by all. */
+const VIEW_KEYS = ['headings', 'where', 'sortBy', 'reverseSort', 'group', 'groupValues', 'groupHidden', 'hideEmpty']
+
+/** The views of a report. The first one is also in the plain parameters, for exports. */
+function reportViews(params: Params): Params[] {
+  try {
+    const views: unknown = JSON.parse(params.views ?? '')
+    if (Array.isArray(views) && views.length) {
+      return views.map((v) => Object.fromEntries(Object.entries((v ?? {}) as object).filter(([k, x]) => (k === 'name' || VIEW_KEYS.includes(k)) && typeof x === 'string')) as Params)
+    }
+  } catch { /* one view, in the plain parameters */ }
+  return [Object.fromEntries(Object.entries(params).filter(([k]) => VIEW_KEYS.includes(k)))]
+}
+
+function withViews(params: Params, views: Params[]): Params {
+  const clean = views.map((v) => Object.fromEntries(Object.entries(v).filter(([, x]) => x)) as Params)
+  const { name, ...first } = clean[0]
+  const next = Object.fromEntries(Object.entries(params).filter(([k]) => k !== 'views' && !VIEW_KEYS.includes(k)))
+  return { ...next, ...first, ...(clean.length > 1 || name ? { views: JSON.stringify(clean) } : {}) }
+}
+
+const viewName = (v: Params) => v.name || (v.group ? tr('Board') : tr('Table'))
+
+function PropertiesReport({ id, params, page, onParams }: { id?: string; params: Params; page: Page | undefined; onParams?: (p: Params) => void }) {
+  const views = reportViews(params)
+  // the reader's own choice of view, by name: others may add and move views
+  const [active, setActive] = useState(() => (id && localStorage.getItem(`wc-view-${id}`)) || '')
+  const at = Math.max(0, views.findIndex((v) => viewName(v) === active))
+  const open = (name: string) => {
+    setActive(name)
+    if (id) localStorage.setItem(`wc-view-${id}`, name)
+  }
+  const view = views[at]
   const spec = querySpec(params, page?.spaceKey)
-  const max = Number(params.pageSize ?? params.max ?? params.maxResults ?? 100) || 100
-  const where = (params.where ?? '').trim()
-  const enabled = spec.labels.length > 0 || !!where || spec.spaces.length > 0
-  const [editing, setEditing] = useState(false)
+  const group = (view.group ?? '').trim()
+  const max = Number(params.pageSize ?? params.max ?? params.maxResults ?? (group || views.length > 1 ? 500 : 100)) || 100
+  const where = (view.where ?? '').trim()
+  const parent = params.parent === '@self' ? page?.id : undefined
+  const enabled = params.parent === '@self' ? !!parent : spec.labels.length > 0 || !!where || spec.spaces.length > 0
+  const [menu, setMenu] = useState<'' | 'add' | 'settings'>('')
+  const queryKey = ['report-props', spec.labels, spec.spaces, where, parent, max]
   const q = useQuery({
-    queryKey: ['report-props', spec.labels, spec.spaces, where, max],
+    queryKey,
     queryFn: () =>
-      api.get<{ columns: string[]; rows: { page: ReportPage; properties: Record<string, string>; values?: Record<string, PageProperty> }[] }>(
-        `/reports/properties?${qs({ labels: spec.labels.join(','), spaces: spec.spaces.join(','), where: where || undefined, max, sort: 'title' })}`,
+      api.get<{ columns: string[]; rows: ReportRow[] }>(
+        `/reports/properties?${qs({ labels: spec.labels.join(','), spaces: spec.spaces.join(','), where: where || undefined, parent, max, sort: 'title' })}`,
       ),
     enabled,
   })
-  const headings = csv(params.headings)
+  const headings = csv(view.headings)
   const columns = headings.length ? headings : (q.data?.columns ?? []).slice(0, 8)
-  const find = <T,>(m: Record<string, T> | undefined, col: string): T | undefined => (m ? m[col] ?? Object.entries(m).find(([k]) => k.toLowerCase() === col.toLowerCase())?.[1] : undefined)
-  const rows = q.data?.rows ?? []
+  const lists = new Set((q.data?.rows ? columns : []).filter((c) => isList(q.data!.rows, c)))
+  const rows = sortRows(q.data?.rows ?? [], (view.sortBy ?? '').trim(), view.reverseSort === 'true')
   const detail = [spec.labels.length ? `label: ${spec.labels.join(', ')}` : '', spec.spaces.length ? `in ${spec.spaces.join(', ')}` : '', where ? `where ${where}` : ''].filter(Boolean).join(' · ')
+  const boards = views.filter((v) => v.group).map((v) => ({ group: v.group, columns: boardColumns([], v.group, csv(v.groupValues)) }))
+  const colors: LabelColors = (property, value) => boards.filter((b) => same(b.group, property)).flatMap((b) => b.columns).find((c) => same(c.name, value))?.color
+  const saveViews = (next: Params[]) => onParams?.(withViews(params, next))
+  const freeName = (name: string, others: Params[]) => {
+    let free = name
+    for (let n = 2; others.some((v) => viewName(v) === free); n++) free = `${name} ${n}`
+    return free
+  }
+  const change = (patch: Params) => {
+    const next = { ...view, ...patch }
+    if (patch.name) next.name = freeName(patch.name, views.filter((_, i) => i !== at))
+    saveViews(views.map((v, i) => (i === at ? next : v)))
+    open(viewName(next))
+  }
+  const add = (board: boolean) => {
+    const by = (q.data?.columns ?? []).find((c) => q.data?.rows.some((r) => find(r.values, c)?.type === 'select')) ?? q.data?.columns[0] ?? ''
+    const name = freeName(board ? tr('Board') : tr('Table'), views)
+    saveViews([...views, board ? { name, group: by } : { name }])
+    open(name)
+    setMenu('')
+  }
+  const tabs = useReorder(views, (next, to) => { saveViews(next); open(viewName(next[to])) })
+  const plain = views.length === 1 && !group && !view.name
   return (
     <>
-      <div className="row" style={{ gap: 6 }}>
-        <Header icon={<Table2 size={13} />} title={tr('Page properties report')} detail={detail || undefined} />
+      <div className="row view-bar">
+        {plain ? (
+          <Header icon={<Table2 size={13} />} title={tr('Page properties report')} detail={detail || undefined} />
+        ) : (
+          <div className="view-tabs" role="tablist" aria-label={tr('Views')}>
+            {views.map((v, i) => (
+              <span
+                key={i}
+                role="tab"
+                tabIndex={i === at ? 0 : -1}
+                aria-selected={i === at}
+                className="view-tab"
+                onClick={() => open(viewName(v))}
+                onKeyDown={(e) => {
+                  const by = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0
+                  if (!by) return
+                  e.preventDefault()
+                  const to = (i + by + views.length) % views.length
+                  if (e.altKey && onParams) {
+                    saveViews(placed(views, i, to))
+                    return
+                  }
+                  open(viewName(views[to]))
+                  ;(e.currentTarget.parentElement?.children[to] as HTMLElement | undefined)?.focus()
+                }}
+                {...(onParams ? tabs(i) : {})}
+              >
+                {v.group ? <Columns3 size={14} aria-hidden="true" /> : <Table2 size={14} aria-hidden="true" />}
+                {viewName(v)}
+              </span>
+            ))}
+          </div>
+        )}
+        {onParams && (
+          <Popover open={menu === 'add'} onOpen={(o) => setMenu(o ? 'add' : '')} icon={<Plus size={14} />} title={tr('Add a view')} start>
+            <button className="menu-item" onClick={() => add(false)}><Table2 size={15} /> {tr('Table')}</button>
+            <button className="menu-item" onClick={() => add(true)}><Columns3 size={15} /> {tr('Board')}</button>
+          </Popover>
+        )}
         <span className="spacer" />
         {onParams && (
-          <button className="icon-btn" title={tr('Filter and columns')} aria-expanded={editing} onClick={() => setEditing(!editing)}>
-            <SlidersHorizontal size={14} />
-          </button>
+          <Popover open={menu === 'settings'} onOpen={(o) => setMenu(o ? 'settings' : '')} icon={<SlidersHorizontal size={14} />} title={tr('View settings')}>
+            <ViewSettings
+              key={at}
+              view={view}
+              params={params}
+              known={q.data?.columns ?? []}
+              rows={rows}
+              onChange={change}
+              onSource={(p) => onParams({ ...params, ...p })}
+              onRemove={views.length > 1 ? () => { saveViews(views.filter((_, i) => i !== at)); setMenu('') } : undefined}
+            />
+          </Popover>
         )}
       </div>
-      {editing && onParams && <ReportFilter params={params} onSave={(p) => { onParams(p); setEditing(false) }} />}
       {!enabled ? (
         <div className="faint small">{tr('No label, space or filter in this report.')}</div>
-      ) : rows.length === 0 ? (
+      ) : rows.length === 0 && !(group && view.groupValues && q.data) ? (
         <Empty q={q} text={spec.labels.length ? tr('No pages with page properties and this label.') : tr('No pages with matching properties.')} />
+      ) : group ? (
+        <PropertiesBoard
+          rows={rows}
+          group={group}
+          first={csv(view.groupValues)}
+          hidden={csv(view.groupHidden)}
+          hideEmpty={view.hideEmpty === 'true'}
+          fields={headings}
+          colors={colors}
+          addUnder={onParams && parent ? page : undefined}
+          onColumns={onParams ? (c) => change({ groupValues: columnParam(c) }) : undefined}
+          queryKey={queryKey}
+        />
       ) : (
         <div className="macro-table-wrap">
           <table className="macro-table">
@@ -172,10 +503,7 @@ function PropertiesReport({ params, page, onParams }: { params: Params; page: Pa
               {rows.map((r) => (
                 <tr key={r.page.id}>
                   <td><Link to={`/pages/${r.page.id}`}>{r.page.title}</Link></td>
-                  {columns.map((c) => {
-                    const typed = find(r.values, c)
-                    return <td key={c}>{typed && typed.value !== null ? <PropertyValue prop={typed} /> : find(r.properties, c) ?? ''}</td>
-                  })}
+                  {columns.map((c) => <td key={c}><ReportValue row={r} col={c} list={lists.has(c)} colors={colors} /></td>)}
                 </tr>
               ))}
             </tbody>
@@ -186,38 +514,222 @@ function PropertiesReport({ params, page, onParams }: { params: Params; page: Pa
   )
 }
 
-/** Editors set which pages a properties report shows and which columns. */
-function ReportFilter({ params, onSave }: { params: Params; onSave: (p: Params) => void }) {
-  const [labels, setLabels] = useState(params.labels ?? params.label ?? '')
-  const [where, setWhere] = useState(params.where ?? '')
-  const [headings, setHeadings] = useState(params.headings ?? '')
-  const [allSpaces, setAllSpaces] = useState(params.spaces === '@all')
-  const save = () => {
-    const next: Params = { ...params, labels: labels.trim(), where: where.trim(), headings: headings.trim(), spaces: allSpaces ? '@all' : params.spaces && params.spaces !== '@all' ? params.spaces : '@self' }
-    delete next.label
-    delete next.cql
-    onSave(next)
+function placed<T>(list: T[], from: number, to: number) {
+  const next = [...list]
+  next.splice(to, 0, ...next.splice(from, 1))
+  return next
+}
+
+/** Drag the items of a list to another place. Returns the properties for the item at `i`. */
+function useReorder<T>(list: T[], onChange: (next: T[], to: number) => void) {
+  const [from, setFrom] = useState<number | null>(null)
+  const [to, setTo] = useState<number | null>(null)
+  const end = () => { setFrom(null); setTo(null) }
+  return (i: number) => ({
+    draggable: true,
+    'data-drop': from !== null && from !== i && to === i ? (i < from ? 'before' : 'after') : undefined,
+    onDragStart: (e: React.DragEvent) => { e.stopPropagation(); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', ''); setFrom(i) },
+    onDragOver: (e: React.DragEvent) => { if (from !== null) { e.preventDefault(); e.stopPropagation(); setTo(i) } },
+    onDrop: (e: React.DragEvent) => { if (from !== null) { e.preventDefault(); e.stopPropagation(); if (from !== i) onChange(placed(list, from, i), i) } end() },
+    onDragEnd: end,
+  })
+}
+
+/** A button with a panel below it; a click elsewhere or Escape closes it. */
+function Popover({ open, onOpen, icon, title, start, children }: { open: boolean; onOpen: (open: boolean) => void; icon: React.ReactNode; title: string; start?: boolean; children: React.ReactNode }) {
+  const box = useRef<HTMLDivElement>(null)
+  const close = useRef(onOpen)
+  close.current = onOpen
+  useEffect(() => {
+    if (!open) return
+    const away = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) close.current(false) }
+    // on the document: the focus is lost when the button that had it goes away
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      e.stopPropagation()
+      close.current(false)
+      box.current?.querySelector('button')?.focus()
+    }
+    document.addEventListener('pointerdown', away, true)
+    document.addEventListener('keydown', key, true)
+    return () => {
+      document.removeEventListener('pointerdown', away, true)
+      document.removeEventListener('keydown', key, true)
+    }
+  }, [open])
+  return (
+    <div className="view-pop" ref={box}>
+      <button className="icon-btn" title={title} aria-expanded={open} onClick={() => onOpen(!open)}>{icon}</button>
+      {open && <div className="dropdown menu view-menu" data-start={start || undefined} role="group" aria-label={title}>{children}</div>}
+    </div>
+  )
+}
+
+type BoardColumn = { name: string; color: string }
+const columnParam = (columns: BoardColumn[]) => columns.map((c) => `${c.name || NO_VALUE}:${c.color}`).join(', ')
+
+const CONDITION = /^(.+?)\s*(!=|<=|>=|=|~|<|>)\s*(.*)$/
+const OPERATORS: Record<string, string> = { '=': tr('is'), '!=': tr('is not'), '~': tr('contains'), '<': '<', '>': '>', '<=': '≤', '>=': '≥' }
+
+/** The settings of a view, as a menu: every change shows at once. */
+function ViewSettings({ view, params, known, rows, onChange, onSource, onRemove }: { view: Params; params: Params; known: string[]; rows: ReportRow[]; onChange: (patch: Params) => void; onSource: (patch: Params) => void; onRemove?: () => void }) {
+  const [panel, setPanel] = useState<'' | 'fields' | 'group' | 'filter' | 'sort' | 'source'>('')
+  const [extra, setExtra] = useState('')
+  const [cond, setCond] = useState({ key: '', op: '=', value: '' })
+  const group = view.group ?? ''
+  const chosen = csv(view.headings)
+  const fields = [
+    ...chosen.map((name) => ({ name, on: true })),
+    ...known.filter((k) => !chosen.some((c) => same(c, k))).map((name, i) => ({ name, on: !chosen.length && !group && i < 8 })),
+  ].filter((f) => !same(f.name, group))
+  const saveFields = (next: typeof fields) => {
+    const on = next.filter((f) => f.on)
+    if (on.length || group) onChange({ headings: on.map((f) => f.name).join(', ') })
+  }
+  const columns = group ? boardColumns(rows, group, csv(view.groupValues)) : []
+  const hidden = csv(view.groupHidden)
+  const isHidden = (c: BoardColumn) => hidden.some((h) => same(h, c.name || NO_VALUE))
+  const addColumn = () => {
+    const name = extra.replace(/,/g, ' ').trim()
+    if (name && !columns.some((c) => same(c.name, name))) onChange({ groupValues: columnParam([...columns, { name, color: boardColor(name) }]) })
+    setExtra('')
+  }
+  const filters = (view.where ?? '').split(';').map((x) => x.trim()).filter(Boolean)
+  const addFilter = () => {
+    const value = cond.value.replace(/;/g, ' ').trim()
+    if (!cond.key || !value) return
+    onChange({ where: [...filters, `${cond.key} ${cond.op} ${value}`].join('; ') })
+    setCond({ key: '', op: '=', value: '' })
+  }
+  const pick = (by: string) => onChange({ group: by, groupValues: '', groupHidden: '', hideEmpty: '' })
+  const firstSelect = known.find((c) => rows.some((r) => find(r.values, c)?.type === 'select')) ?? known[0] ?? ''
+  const field = useReorder(fields, saveFields)
+  const column = useReorder(columns, (next) => onChange({ groupValues: columnParam(next) }))
+  const options = (now: string) => [...new Set([...(now ? [now] : []), ...known])].map((k) => <option key={k} value={k}>{k}</option>)
+  const row = (to: typeof panel, icon: React.ReactNode, label: string, value: string) => (
+    <button className="menu-item" onClick={() => setPanel(to)}>{icon}<span className="spacer">{label}</span><span className="view-menu-value">{value}</span><ChevronRight size={14} className="faint" /></button>
+  )
+  const titles = { fields: tr('Properties'), group: tr('Group'), filter: tr('Filter'), sort: tr('Sort'), source: tr('Pages') }
+  if (!panel) {
+    return (
+      <>
+        <input key={viewName(view)} className="input view-name" aria-label={tr('Name of the view')} defaultValue={viewName(view)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur() } }} onBlur={(e) => { const name = e.target.value.trim(); if (name && name !== viewName(view)) onChange({ name }) }} />
+        <div className="view-layouts">
+          <button aria-pressed={!group} onClick={() => group && pick('')}><Table2 size={18} />{tr('Table')}</button>
+          <button aria-pressed={!!group} disabled={!group && !firstSelect} onClick={() => !group && pick(firstSelect)}><Columns3 size={18} />{tr('Board')}</button>
+        </div>
+        {row('fields', <List size={15} />, titles.fields, tr('{count} shown', { count: fields.filter((f) => f.on).length }))}
+        {row('group', <Columns3 size={15} />, titles.group, group)}
+        {row('filter', <ListFilter size={15} />, titles.filter, filters.length ? String(filters.length) : '')}
+        {row('sort', <ArrowUpDown size={15} />, titles.sort, view.sortBy ?? '')}
+        {row('source', <FileText size={15} />, titles.source, params.parent === '@self' ? tr('Below this page') : params.spaces === '@all' ? tr('All spaces') : params.labels ?? params.label ?? '')}
+        {onRemove && <><div className="menu-sep" /><button className="menu-item" onClick={onRemove}><Trash2 size={15} /> {tr('Delete view')}</button></>}
+      </>
+    )
   }
   return (
-    <div className="report-filter" onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); save() } }}>
-      <label className="field">
-        <span>{tr('Pages with these labels')}{' '}<span className="faint">{tr('(optional, comma-separated)')}</span></span>
-        <input className="input" value={labels} onChange={(e) => setLabels(e.target.value)} placeholder={tr('project, active')} />
-      </label>
-      <label className="field">
-        <span>{tr('Where')}</span>
-        <input className="input" value={where} onChange={(e) => setWhere(e.target.value)} placeholder={tr('Status = Done; Effort >= 3; Owner ~ Ann')} />
-        <span className="faint small">{tr('Conditions on properties, separated by semicolons: = equal, != not equal, ~ contains, < > <= >= for numbers and dates (YYYY-MM-DD).')}</span>
-      </label>
-      <label className="field">
-        <span>{tr('Columns')}{' '}<span className="faint">{tr('(optional, comma-separated property names)')}</span></span>
-        <input className="input" value={headings} onChange={(e) => setHeadings(e.target.value)} placeholder={tr('Status, Owner, Due')} />
-      </label>
-      <label className="row small" style={{ gap: 6 }}>
-        <input type="checkbox" checked={allSpaces} onChange={(e) => setAllSpaces(e.target.checked)} />{' '}{tr('All spaces (not only this one)')}</label>
-      <div className="row" style={{ gap: 6, marginTop: 8 }}>
-        <button className="btn btn-primary btn-sm" onClick={save}>{tr('Apply')}</button>
-      </div>
+    <>
+      <button className="menu-item view-menu-back" onClick={() => setPanel('')}><ArrowLeft size={15} aria-label={tr('Back')} /> {titles[panel]}</button>
+      {panel === 'fields' && fields.map((f, i) => (
+        <PickRow key={f.name} name={f.name} on={f.on} onToggle={() => saveFields(fields.map((x) => (x === f ? { ...x, on: !x.on } : x)))} onMove={(d) => fields[i + d] && saveFields(placed(fields, i, i + d))} drag={field(i)}>{f.name}</PickRow>
+      ))}
+      {panel === 'group' && (
+        <>
+          <div className="view-menu-body">
+            <select className="select" aria-label={tr('Group by')} value={group} onChange={(e) => pick(e.target.value)}>
+              <option value="">{tr('Not grouped (table)')}</option>
+              {options(group)}
+            </select>
+          </div>
+          {columns.map((c, i) => (
+            <PickRow
+              key={c.name}
+              name={c.name || tr('No value')}
+              on={!isHidden(c)}
+              onToggle={() => onChange({ groupHidden: (isHidden(c) ? hidden.filter((h) => !same(h, c.name || NO_VALUE)) : [...hidden, c.name || NO_VALUE]).join(', ') })}
+              onMove={(d) => columns[i + d] && onChange({ groupValues: columnParam(placed(columns, i, i + d)) })}
+              drag={column(i)}
+            >
+              <span className="board-swatch" data-color={c.color}>
+                <select aria-label={tr('Colour of “{name}”', { name: c.name || tr('No value') })} value={c.color} onChange={(e) => onChange({ groupValues: columnParam(columns.map((x) => (x === c ? { ...x, color: e.target.value } : x))) })}>
+                  {BOARD_COLORS.map((b) => <option key={b} value={b}>{b}</option>)}
+                </select>
+              </span>
+              {c.name || tr('No value')}
+            </PickRow>
+          ))}
+          {group && (
+            <div className="view-menu-body">
+              <input className="input" value={extra} onChange={(e) => setExtra(e.target.value)} onBlur={addColumn} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addColumn() } }} aria-label={tr('Add a column')} placeholder={tr('Add a column')} />
+              <label className="row small" style={{ gap: 6 }}>
+                <input type="checkbox" checked={view.hideEmpty === 'true'} onChange={(e) => onChange({ hideEmpty: e.target.checked ? 'true' : '' })} />{' '}{tr('Hide empty columns')}</label>
+            </div>
+          )}
+        </>
+      )}
+      {panel === 'filter' && (
+        <>
+          {filters.map((f, i) => {
+            const m = CONDITION.exec(f)
+            return (
+              <div key={i} className="pick-row">
+                <span className="pick-name">{m ? <>{m[1]} <span className="faint">{OPERATORS[m[2]]}</span> {m[3]}</> : f}</span>
+                <button className="icon-btn" aria-label={tr('Remove the filter “{name}”', { name: f })} onClick={() => onChange({ where: filters.filter((_, x) => x !== i).join('; ') })}><X size={14} /></button>
+              </div>
+            )
+          })}
+          <div className="view-menu-body">
+            <div className="row" style={{ gap: 6 }}>
+              <select className="select" aria-label={tr('Property')} value={cond.key} onChange={(e) => setCond({ ...cond, key: e.target.value, op: isList(rows, e.target.value) ? '~' : '=' })}>
+                <option value="">{tr('Property')}</option>
+                {options(cond.key)}
+              </select>
+              <select className="select" aria-label={tr('Condition')} value={cond.op} onChange={(e) => setCond({ ...cond, op: e.target.value })}>
+                {Object.entries(OPERATORS).map(([op, label]) => <option key={op} value={op}>{label}</option>)}
+              </select>
+            </div>
+            <input className="input" list="view-filter-values" aria-label={tr('Value')} placeholder={tr('Value')} value={cond.value} onChange={(e) => setCond({ ...cond, value: e.target.value })} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addFilter() } }} />
+            <datalist id="view-filter-values">{cond.key && [...new Set(rows.flatMap((r) => valuesOf(r, cond.key, isList(rows, cond.key))))].filter(Boolean).slice(0, 50).map((v) => <option key={v} value={v} />)}</datalist>
+            <button className="btn btn-sm" disabled={!cond.key || !cond.value.trim()} onClick={addFilter}><Plus size={14} /> {tr('Add filter')}</button>
+          </div>
+        </>
+      )}
+      {panel === 'sort' && (
+        <div className="view-menu-body">
+          <select className="select" aria-label={tr('Sort by')} value={view.sortBy ?? ''} onChange={(e) => onChange({ sortBy: e.target.value, reverseSort: '' })}>
+            <option value="">{tr('Title')}</option>
+            {options(view.sortBy ?? '')}
+          </select>
+          {view.sortBy && (
+            <select className="select" aria-label={tr('Order')} value={view.reverseSort ?? ''} onChange={(e) => onChange({ reverseSort: e.target.value })}>
+              <option value="">{tr('Ascending')}</option>
+              <option value="true">{tr('Descending')}</option>
+            </select>
+          )}
+        </div>
+      )}
+      {panel === 'source' && (
+        <div className="view-menu-body">
+          <label className="row small" style={{ gap: 6 }}>
+            <input type="checkbox" checked={params.parent === '@self'} onChange={(e) => onSource({ parent: e.target.checked ? '@self' : '' })} />{' '}{tr('Only pages directly below this page')}</label>
+          <label className="row small" style={{ gap: 6 }}>
+            <input type="checkbox" checked={params.spaces === '@all'} onChange={(e) => onSource({ spaces: e.target.checked ? '@all' : '@self' })} />{' '}{tr('All spaces (not only this one)')}</label>
+          <label className="small">{tr('Pages with these labels')}
+            <input className="input" defaultValue={params.labels ?? params.label ?? ''} placeholder={tr('project, active')} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur() } }} onBlur={(e) => { if (e.target.value.trim() !== (params.labels ?? params.label ?? '')) onSource({ labels: e.target.value.trim(), label: '' }) }} />
+          </label>
+        </div>
+      )}
+    </>
+  )
+}
+
+/** A line of the view settings: show or hide it, drag it (or use the arrow keys) to move it. */
+function PickRow({ name, on, onToggle, onMove, drag, children }: { name: string; on: boolean; onToggle: () => void; onMove: (by: number) => void; drag: object; children: React.ReactNode }) {
+  return (
+    <div className="pick-row" data-off={!on || undefined} {...drag}>
+      <span className="pick-grip" role="button" tabIndex={0} aria-label={tr('Move “{name}”: arrow up or down', { name })} onKeyDown={(e) => { const by = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0; if (by) { e.preventDefault(); onMove(by) } }}><GripVertical size={14} /></span>
+      <span className="pick-name">{children}</span>
+      <button className="icon-btn" aria-pressed={on} aria-label={tr('Show “{name}”', { name })} onClick={onToggle}>{on ? <Eye size={15} /> : <EyeOff size={15} />}</button>
     </div>
   )
 }
@@ -707,7 +1219,7 @@ function Roadmap({ params }: { params: Params }) {
 }
 
 /** Live view for a supported macro; `null` for macros without one. */
-export function LiveMacro({ name, params, pageId, onParams }: { name: string; params: Params; pageId: string; onParams?: (p: Params) => void }) {
+export function LiveMacro({ id, name, params, pageId, onParams }: { id?: string; name: string; params: Params; pageId: string; onParams?: (p: Params) => void }) {
   const page = useQuery({ queryKey: ['page', pageId], queryFn: () => api.get<Page>(`/pages/${pageId}`), enabled: !!pageId, staleTime: 60_000 })
   switch (name) {
     case 'contentbylabel':
@@ -716,7 +1228,7 @@ export function LiveMacro({ name, params, pageId, onParams }: { name: string; pa
       return <PageList params={params} page={page.data} mode="recent" />
     case 'detailssummary':
     case 'content-report-table':
-      return <PropertiesReport params={params} page={page.data} onParams={onParams} />
+      return <PropertiesReport id={id} params={params} page={page.data} onParams={onParams} />
     case 'tasks-report-macro':
       return <TasksReport params={params} page={page.data} onParams={onParams} />
     case 'decisionreport':
