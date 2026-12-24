@@ -419,6 +419,9 @@ async fn import_markdown(state: &AppState, user: &User, path: &std::path::Path, 
         })
         .collect();
 
+    let notion_dirs = notion_folders(&files, &dirs);
+    let mut page_titles: HashMap<Uuid, String> = HashMap::new();
+
     // folder pages first (sorted paths guarantee parents first)
     let mut folder_pages: HashMap<String, Uuid> = HashMap::new();
     let mut created = 0;
@@ -485,7 +488,7 @@ async fn import_markdown(state: &AppState, user: &User, path: &std::path::Path, 
         } else if dirs.contains(&own_dir) {
             Some(own_dir.clone())
         } else {
-            None
+            notion_dirs.get(&own_dir).cloned()
         };
         let (fm_title, fm_labels) = imported.front_matter.as_deref().map(front_matter).unwrap_or_default();
         let title: String =
@@ -541,6 +544,7 @@ async fn import_markdown(state: &AppState, user: &User, path: &std::path::Path, 
         title_index.insert(title.to_lowercase(), id);
         title_index.insert(stem.to_lowercase(), id);
         title_index.insert(clean_name(stem).to_lowercase(), id);
+        page_titles.insert(id, title.to_lowercase());
         path_index.insert(name.clone(), id);
         pending_docs.push((id, dir.to_string(), doc));
     }
@@ -560,10 +564,37 @@ async fn import_markdown(state: &AppState, user: &User, path: &std::path::Path, 
         if rows.is_empty() {
             continue;
         }
+        // the database's rows are the pages in its folder: the first column links to them, the
+        // other columns become their properties, and the "Key: Value" lines Notion writes under
+        // their titles go
+        let own_dir = if dir.is_empty() { stem.to_string() } else { format!("{dir}/{stem}") };
+        // newer exports name the folder without the id; pages and databases can then share it
+        let rows_dir = if dirs.contains(&own_dir) { own_dir.clone() } else { without_id(&own_dir) };
+        let prefix = format!("{rows_dir}/");
+        let mut row_pages: HashMap<String, Option<Uuid>> = HashMap::new();
+        for (path, pid) in &path_index {
+            if let Some(rest) = path.strip_prefix(&prefix)
+                && !rest.contains('/')
+                && is_page(rest)
+            {
+                let stem = rest.rsplit_once('.').map(|(s, _)| s).unwrap_or(rest);
+                // the file name is a shortened title: the page's own title counts too
+                let names = std::collections::HashSet::from([clean_name(stem).to_lowercase(), page_titles.get(pid).cloned().unwrap_or_default()]);
+                for n in names.into_iter().filter(|n| !n.is_empty()) {
+                    // two rows with the same title: neither gets properties
+                    row_pages.entry(n).and_modify(|v| *v = None).or_insert(Some(*pid));
+                }
+            }
+        }
         let cell = |kind: &str, text: &str, link: bool| {
             let mut t = Node::text(text);
             if link && !text.is_empty() {
-                t.marks.push(wikicraft_doc_model::Mark::new("link").attr("href", format!("wikilink:{text}")));
+                // this database's own row, else any page with that title
+                let href = match row_pages.get(&text.to_lowercase()) {
+                    Some(Some(pid)) => format!("/pages/{pid}"),
+                    _ => format!("wikilink:{text}"),
+                };
+                t.marks.push(wikicraft_doc_model::Mark::new("link").attr("href", href));
             }
             Node::new(kind).with_content(vec![Node::paragraph(if text.is_empty() { vec![] } else { vec![t] })])
         };
@@ -575,7 +606,8 @@ async fn import_markdown(state: &AppState, user: &User, path: &std::path::Path, 
             .map(|(i, r)| {
                 let cells = (0..width).map(|c| {
                     let text = r.get(c).map(String::as_str).unwrap_or("").trim();
-                    let link = i > 0 && c == 0 && title_index.contains_key(&text.to_lowercase());
+                    let link =
+                        i > 0 && c == 0 && (title_index.contains_key(&text.to_lowercase()) || matches!(row_pages.get(&text.to_lowercase()), Some(Some(_))));
                     cell(if i == 0 { nodes::TABLE_HEADER } else { nodes::TABLE_CELL }, text, link)
                 });
                 Node::new(nodes::TABLE_ROW).with_content(cells.collect())
@@ -583,11 +615,10 @@ async fn import_markdown(state: &AppState, user: &User, path: &std::path::Path, 
             .collect();
         let doc = Node::doc(vec![Node::new(nodes::TABLE).with_content(table_rows)]);
         let title = clean_name(stem);
-        let own_dir = if dir.is_empty() { stem.to_string() } else { format!("{dir}/{stem}") };
-        let id = if dirs.contains(&own_dir) {
-            let folder = ensure_folder(state, user, space.id, root_parent, &mut folder_pages, &own_dir, &mut pos, &mut created)
-                .await?
-                .ok_or(ApiError::bad("bad folder"))?;
+        let folder_dir = if dirs.contains(&own_dir) { Some(&own_dir) } else { notion_dirs.get(&own_dir) };
+        let id = if let Some(fd) = folder_dir {
+            let folder =
+                ensure_folder(state, user, space.id, root_parent, &mut folder_pages, fd, &mut pos, &mut created).await?.ok_or(ApiError::bad("bad folder"))?;
             sqlx::query("UPDATE pages SET title = $2 WHERE id = $1").bind(folder).bind(&title).execute(&state.db).await?;
             folder
         } else {
@@ -613,20 +644,6 @@ async fn import_markdown(state: &AppState, user: &User, path: &std::path::Path, 
             )
             .await?
         };
-        // the database's rows are the pages in its folder: the other columns become their
-        // properties, and the "Key: Value" lines Notion writes under their titles go
-        let prefix = format!("{own_dir}/");
-        let mut row_pages: HashMap<String, Option<Uuid>> = HashMap::new();
-        for (path, pid) in &path_index {
-            if let Some(rest) = path.strip_prefix(&prefix)
-                && !rest.contains('/')
-                && is_page(rest)
-            {
-                let stem = rest.rsplit_once('.').map(|(s, _)| s).unwrap_or(rest);
-                // two rows with the same title: neither gets properties
-                row_pages.entry(clean_name(stem).to_lowercase()).and_modify(|v| *v = None).or_insert(Some(*pid));
-            }
-        }
         if !row_pages.is_empty() {
             let headers: Vec<String> = rows[0].iter().map(|h| crate::routes::properties::clean_key(h).chars().take(100).collect()).collect();
             let kinds: Vec<&str> = (0..headers.len()).map(|c| column_kind(rows.iter().skip(1).filter_map(|r| r.get(c)).map(|v| v.trim()))).collect();
@@ -861,6 +878,75 @@ fn clean_name(name: &str) -> String {
         Some((base, id)) if id.len() == 32 && id.chars().all(|c| c.is_ascii_hexdigit()) && !base.trim().is_empty() => base.trim().to_string(),
         _ => n.to_string(),
     }
+}
+
+/// A path whose last part has lost its Notion id.
+fn without_id(path: &str) -> String {
+    match path.rsplit_once('/') {
+        Some((dir, name)) => format!("{dir}/{}", clean_name(name)),
+        None => clean_name(path),
+    }
+}
+
+/// Newer Notion exports keep the id in file names only: the pages below `Projects <id>.csv` are
+/// in `Projects/`. Maps such a page or database (its path without the extension) to its folder.
+/// Several can have the same name and so share a folder: it goes to the one that refers to most
+/// of its content.
+fn notion_folders(files: &[(String, Bytes)], dirs: &std::collections::HashSet<String>) -> HashMap<String, String> {
+    let plain: std::collections::HashSet<&str> = files.iter().filter_map(|(n, _)| n.strip_suffix(".md")).collect();
+    let mut sharing: HashMap<String, Vec<(String, &str, &Bytes)>> = HashMap::new();
+    for (name, data) in files {
+        let Some((stem, ext)) = name.rsplit_once('.') else { continue };
+        let stem = match ext.to_lowercase().as_str() {
+            "md" | "markdown" => stem,
+            "csv" => stem.trim_end_matches("_all"),
+            _ => continue,
+        };
+        let folder = without_id(stem);
+        // (an exact `Projects <id>/` or `Projects.md` comes first)
+        if folder == stem || dirs.contains(stem) || !dirs.contains(&folder) || plain.contains(folder.as_str()) {
+            continue;
+        }
+        let same = sharing.entry(folder).or_default();
+        match same.iter_mut().find(|(s, _, _)| s == stem) {
+            // "DB_all.csv" and "DB.csv" are one database
+            Some(known) if name.to_lowercase().ends_with("_all.csv") => *known = (stem.to_string(), name, data),
+            Some(_) => {}
+            None => same.push((stem.to_string(), name, data)),
+        }
+    }
+    let mut owners = HashMap::new();
+    for (folder, mut same) in sharing {
+        same.sort_by(|a, b| a.0.cmp(&b.0));
+        if same.len() > 1 {
+            let prefix = format!("{folder}/");
+            let children: std::collections::HashSet<String> = files
+                .iter()
+                .filter_map(|(n, _)| n.strip_prefix(&prefix)?.split('/').next())
+                .map(|n| clean_name(n.rsplit_once('.').map(|(s, _)| s).unwrap_or(n)).to_lowercase())
+                .collect();
+            let refers = |name: &str, data: &Bytes| {
+                let text = String::from_utf8_lossy(data);
+                if name.to_lowercase().ends_with(".csv") {
+                    return parse_csv(&text).iter().skip(1).filter_map(|r| r.first()).filter(|t| children.contains(&t.trim().to_lowercase())).count();
+                }
+                let dir = name.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+                let mut found = 0;
+                markdown::markdown_to_pm(&text).doc.walk(&mut |n| {
+                    let hrefs = n.marks.iter().filter(|m| m.kind == "link").filter_map(|m| m.attr_str("href")).chain(n.attr_str("src"));
+                    found += hrefs.filter(|h| is_local_file(h) && local_target(dir, h).starts_with(&prefix)).count();
+                });
+                found
+            };
+            // the first of those with the most references
+            let counts: Vec<usize> = same.iter().map(|(_, name, data)| refers(name, data)).collect();
+            let most = counts.iter().copied().max().unwrap_or(0);
+            let first = counts.iter().position(|c| *c == most).unwrap_or(0);
+            same.swap(0, first);
+        }
+        owners.insert(same.swap_remove(0).0, folder);
+    }
+    owners
 }
 
 /// Minimal RFC 4180 CSV reader (quoted fields, escaped quotes, newlines in quotes, BOM).
