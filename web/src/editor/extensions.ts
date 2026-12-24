@@ -26,6 +26,7 @@ import { AttachmentNode, Anchor, Callout, ChildPages, Column, Columns, CommentMa
 import { CodeBlock } from './CodeBlock'
 import { ImageView } from './ImageView'
 import { Drawing } from './Drawing'
+import { TableScrollbar } from './TableScrollbar'
 
 const lowlight = createLowlight(common)
 
@@ -48,13 +49,14 @@ function compare(a: number | string, b: number | string): number {
 /**
  * Table width (Confluence's `data-layout`) and row numbers on the wrapper; for readers, sorting by
  * a column (a sorted copy is shown, the page stays as it is); a header row that stays in view
- * while scrolling through a long table, when the table fits the page.
+ * while scrolling through a long table, when the table fits the page, else a scrollbar.
  */
 class LayoutTableView extends TableView {
   private view: EditorView
   private sorted: { col: number; dir: 1 | -1 } | null = null
   private copy: HTMLTableElement | null = null
   private fits: ResizeObserver | null = null
+  private scrollbar: TableScrollbar | null = null
 
   constructor(...args: ConstructorParameters<typeof TableView>) {
     super(...args)
@@ -62,10 +64,12 @@ class LayoutTableView extends TableView {
     this.sync(args[0])
     // sticky headers need the wrapper not to scroll sideways: only when the table fits
     if (typeof ResizeObserver !== 'undefined') {
+      const scrollbar = (this.scrollbar = new TableScrollbar(this.dom))
       this.fits = new ResizeObserver(() => {
         const fit = this.table.scrollWidth <= this.dom.clientWidth + 1
         if (fit) this.dom.dataset.fits = 'true'
         else delete this.dom.dataset.fits
+        scrollbar.setActive(!fit)
       })
       this.fits.observe(this.dom)
       this.fits.observe(this.table)
@@ -159,6 +163,7 @@ class LayoutTableView extends TableView {
 
   destroy() {
     this.fits?.disconnect()
+    this.scrollbar?.destroy()
   }
 }
 
