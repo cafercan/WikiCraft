@@ -186,3 +186,69 @@ async fn notion_shared_folders_go_to_the_right_page() {
     }
     assert!(texts.contains("About our tasks."), "{texts}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn word_file_attached_in_notion_stays_an_attachment() {
+    let app = common::spawn().await;
+    let owner = app.setup().await;
+    app.post(&owner, "/spaces", json!({"key": "NDOC", "name": "Notion files"})).await;
+    let id = "5".repeat(32);
+    let page = format!("# Übersicht\n\n[Größe.docx](%C3%9Cbersicht%20{id}/Gr%C3%B6%C3%9Fe.docx)\n");
+    let file = format!("Übersicht {id}/Größe.docx");
+    // not a readable Word file: it must be stored as it is, not converted
+    let export = zip(&[(&format!("Übersicht {id}.md"), page.as_bytes()), (&file, b"original bytes")]);
+    let form = reqwest::multipart::Form::new().text("spaceKey", "NDOC").part("file", reqwest::multipart::Part::bytes(export).file_name("export.zip"));
+    let r = owner.post(app.url("/imports/markdown")).multipart(form).send().await.unwrap();
+    assert_eq!(r.status(), 201, "{}", r.text().await.unwrap());
+    let res: Value = r.json().await.unwrap();
+    assert_eq!(res["attachments"], 1);
+    let (_, tree) = app.get(&owner, "/spaces/NDOC/tree").await;
+    let nodes = tree["nodes"].as_array().unwrap();
+    assert!(!nodes.iter().any(|n| n["title"].as_str().unwrap().contains("Größe")), "the Word file isn't a page: {nodes:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn every_attached_file_of_a_notion_export_is_kept() {
+    let app = common::spawn().await;
+    let owner = app.setup().await;
+    app.post(&owner, "/spaces", json!({"key": "NFILES", "name": "Notion files"})).await;
+    let (db, row) = ("6".repeat(32), "7".repeat(32));
+    let export = zip(&[
+        // two different files with the same name
+        (&format!("Photos {row}.md"), b"# Photos\n\n[scan.pdf](one/scan.pdf)\n\n[scan.pdf](two/scan.pdf)\n"),
+        ("one/scan.pdf", b"first"),
+        ("two/scan.pdf", b"second, longer"),
+        // a database row with a "Files & media" property: plain paths, not links
+        (&format!("Orders {db}.csv"), format!("Name,Status,Files\nLamp,Open,\"Orders {db}/x/Offer%201.pdf, Orders {db}/x/Terms.docx\"\n").as_bytes()),
+        (
+            &format!("Orders {db}/Lamp {row}.md"),
+            format!("# Lamp\n\nStatus: Open\nFiles: ../Orders%20{db}/x/Offer%201.pdf, ../Orders%20{db}/x/Terms.docx\n\nDetails.\n").as_bytes(),
+        ),
+        (&format!("Orders {db}/x/Offer 1.pdf"), b"offer"),
+        (&format!("Orders {db}/x/Terms.docx"), b"terms"),
+    ]);
+    let form = reqwest::multipart::Form::new().text("spaceKey", "NFILES").part("file", reqwest::multipart::Part::bytes(export).file_name("export.zip"));
+    let r = owner.post(app.url("/imports/markdown")).multipart(form).send().await.unwrap();
+    assert_eq!(r.status(), 201, "{}", r.text().await.unwrap());
+    let res: Value = r.json().await.unwrap();
+    assert_eq!(res["attachments"], 6);
+
+    let (_, tree) = app.get(&owner, "/spaces/NFILES/tree").await;
+    let page = |title: &str| {
+        let nodes = tree["nodes"].as_array().unwrap();
+        nodes.iter().find(|n| n["title"] == title).unwrap_or_else(|| panic!("no page {title}: {nodes:?}"))["id"].as_str().unwrap().to_string()
+    };
+    let files = async |id: String| {
+        let (_, list) = app.get(&owner, &format!("/pages/{id}/attachments")).await;
+        let list = list.as_array().or_else(|| list["attachments"].as_array()).unwrap().clone();
+        let mut names: Vec<(String, i64)> = list.iter().map(|a| (a["filename"].as_str().unwrap().to_string(), a["size"].as_i64().unwrap())).collect();
+        names.sort();
+        names
+    };
+    assert_eq!(files(page("Photos")).await, [("scan (2).pdf".to_string(), 14), ("scan.pdf".to_string(), 5)]);
+    // the table links to them as well
+    let (_, table) = app.get(&owner, &format!("/pages/{}", page("Orders"))).await;
+    let table = table["content"].to_string();
+    assert!(table.contains("Offer 1.pdf") && table.contains("/api/attachments/") && !table.contains("/x/Offer"), "{table}");
+    assert_eq!(files(page("Lamp")).await, [("Offer 1.pdf".to_string(), 5), ("Terms.docx".to_string(), 5)]);
+}

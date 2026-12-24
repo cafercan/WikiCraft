@@ -348,7 +348,10 @@ async fn import_markdown(state: &AppState, user: &User, path: &std::path::Path, 
     // Word documents are converted up front; their images become files next to them. With
     // `splitHeadings` (1–3) each heading of that level or above starts a page of its own.
     let split_level: i64 = fields.get("splitHeadings").and_then(|v| v.trim().parse().ok()).filter(|l| (1..=3).contains(l)).unwrap_or(0);
-    let is_docx = |n: &str| n.to_lowercase().ends_with(".docx");
+    // A Word file that a Markdown page links to (a file attached in Notion) stays a file: it
+    // becomes that page's attachment instead of a page of its own.
+    let linked_docx = linked_word_files(&files);
+    let is_docx = |n: &str| n.to_lowercase().ends_with(".docx") && !linked_docx.contains(n);
     let mut word: HashMap<String, (Option<String>, Node)> = HashMap::new();
     let docx_files: Vec<(String, Bytes)> = files.iter().filter(|(n, _)| is_docx(n)).cloned().collect();
     // images extracted from Word files count against one budget for the whole import
@@ -501,6 +504,12 @@ async fn import_markdown(state: &AppState, user: &User, path: &std::path::Path, 
                 doc.content.push(Node::paragraph(vec![]));
             }
         }
+        // files of a Notion database row become links below its text (and so attachments)
+        if is_md(name) {
+            for href in property_files(&String::from_utf8_lossy(data), dir, |f| assets.contains_key(f)) {
+                doc.content.push(Node::paragraph(vec![file_link(dir, href)]));
+            }
+        }
         let id = if let Some(fd) = &folder_dir {
             let folder =
                 ensure_folder(state, user, space.id, root_parent, &mut folder_pages, fd, &mut pos, &mut created).await?.ok_or(ApiError::bad("bad folder"))?;
@@ -587,6 +596,11 @@ async fn import_markdown(state: &AppState, user: &User, path: &std::path::Path, 
             }
         }
         let cell = |kind: &str, text: &str, link: bool| {
+            // files of a "Files & media" column: links (and so attachments) instead of paths
+            let listed = listed_files(text, dir, |f| assets.contains_key(f));
+            if !listed.is_empty() {
+                return Node::new(kind).with_content(listed.into_iter().map(|href| Node::paragraph(vec![file_link(dir, href)])).collect());
+            }
             let mut t = Node::text(text);
             if link && !text.is_empty() {
                 // this database's own row, else any page with that title
@@ -658,8 +672,15 @@ async fn import_markdown(state: &AppState, user: &User, path: &std::path::Path, 
                     .take(50)
                     .map(|(c, h)| {
                         let v = r.get(c).map(|v| v.trim()).unwrap_or("");
+                        let listed = listed_files(v, dir, |f| assets.contains_key(f));
                         let value = match kinds[c] {
                             _ if v.is_empty() => Value::Null,
+                            // files: their names (the page links to them)
+                            _ if !listed.is_empty() => {
+                                let names: Vec<String> =
+                                    listed.iter().map(|h| local_target(dir, h).rsplit('/').next().unwrap_or_default().to_string()).collect();
+                                Value::String(names.join(", ").chars().take(5000).collect())
+                            }
                             "date" => notion_date(v).map(|d| Value::String(d.to_string())).unwrap_or(Value::Null),
                             _ => Value::String(v.chars().take(5000).collect()),
                         };
@@ -759,6 +780,8 @@ async fn import_markdown(state: &AppState, user: &User, path: &std::path::Path, 
         refs.extend(listed.iter().map(|(h, _)| h.clone()).filter(|h| is_local_file(h) && !is_page_link(h)));
         // one attachment per file, however often the page refers to it
         let mut stored: HashMap<String, Uuid> = HashMap::new();
+        // different files with the same name (from different folders) must not replace each other
+        let mut used_names: std::collections::HashSet<String> = std::collections::HashSet::new();
         let mut urls: HashMap<String, String> = HashMap::new();
         for src in refs {
             let decoded = percent_decode(src.split(['?', '#']).next().unwrap_or(&src));
@@ -792,6 +815,7 @@ async fn import_markdown(state: &AppState, user: &User, path: &std::path::Path, 
                         }
                         continue;
                     }
+                    let fname = unused_name(&clean, &mut used_names);
                     let a = crate::routes::attachments::store_attachment(state, user.workspace_id, id, Some(user.id), &fname, data, None, None).await?;
                     attachments += 1;
                     stored.insert(key, a);
@@ -850,6 +874,76 @@ async fn import_markdown(state: &AppState, user: &User, path: &std::path::Path, 
         state.search.enqueue(*id);
     }
     Ok(json!({ "pages": created, "attachments": attachments, "skippedFiles": skipped_files }))
+}
+
+/// The files in the "Files & media" properties of a Notion database row. Notion writes them as
+/// plain paths, not links: `Files: ../DB/<id>/a.pdf, ../DB/<id>/b.pdf`. Returned as link targets.
+fn property_files(text: &str, dir: &str, exists: impl Fn(&str) -> bool) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for line in text.lines().filter(|l| !l.contains("](")) {
+        let Some((_, value)) = line.split_once(": ") else { continue };
+        for href in listed_files(value, dir, &exists) {
+            if !out.contains(&href) {
+                out.push(href);
+            }
+        }
+    }
+    out
+}
+
+/// The files of the import in a comma-separated property value, as link targets.
+fn listed_files(value: &str, dir: &str, exists: impl Fn(&str) -> bool) -> Vec<String> {
+    let hrefs = value.split(", ").map(|part| part.trim().replace('#', "%23").replace('?', "%3F"));
+    hrefs.filter(|href| is_local_file(href) && exists(&local_target(dir, href))).collect()
+}
+
+/// A link to a file of the import, labelled with the file's name.
+fn file_link(dir: &str, href: String) -> Node {
+    let target = local_target(dir, &href);
+    let mut link = Node::text(target.rsplit('/').next().unwrap_or(&target));
+    link.marks.push(wikicraft_doc_model::Mark::new("link").attr("href", href));
+    link
+}
+
+/// `name`, or `name (2)`, `name (3)` … when the page already has a file called that.
+fn unused_name(name: &str, used: &mut std::collections::HashSet<String>) -> String {
+    let (stem, ext) = name.rsplit_once('.').filter(|(s, _)| !s.is_empty()).map(|(s, e)| (s, format!(".{e}"))).unwrap_or((name, String::new()));
+    let mut candidate = name.to_string();
+    let mut n = 2;
+    while !used.insert(candidate.to_lowercase()) {
+        candidate = format!("{stem} ({n}){ext}");
+        n += 1;
+    }
+    candidate
+}
+
+/// The Word files of an import that its Markdown pages link to.
+fn linked_word_files(files: &[(String, Bytes)]) -> std::collections::HashSet<String> {
+    let mut linked = std::collections::HashSet::new();
+    if !files.iter().any(|(n, _)| n.to_lowercase().ends_with(".docx")) {
+        return linked;
+    }
+    let word: std::collections::HashSet<&str> = files.iter().map(|(n, _)| n.as_str()).filter(|n| n.to_lowercase().ends_with(".docx")).collect();
+    for (name, data) in files {
+        let lower = name.to_lowercase();
+        if !(lower.ends_with(".md") || lower.ends_with(".markdown")) {
+            continue;
+        }
+        let dir = name.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+        let text = String::from_utf8_lossy(data);
+        linked.extend(property_files(&text, dir, |f| word.contains(f)).iter().map(|h| local_target(dir, h)));
+        markdown::markdown_to_pm(&text).doc.walk(&mut |n| {
+            for m in n.marks.iter().filter(|m| m.kind == "link") {
+                if let Some(href) = m.attr_str("href").filter(|h| is_local_file(h)) {
+                    let target = local_target(dir, href);
+                    if target.to_lowercase().ends_with(".docx") {
+                        linked.insert(target);
+                    }
+                }
+            }
+        });
+    }
+    linked
 }
 
 /// A relative reference to a file of the import (not a URL, absolute path, anchor or `data:`).
