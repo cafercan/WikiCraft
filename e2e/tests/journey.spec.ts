@@ -1212,6 +1212,21 @@ test('comments and search', async ({ browser }) => {
   const img = page.locator('.side-panel .comment-image img')
   await expect(img).toHaveAttribute('alt', 'sketch')
   await expect.poll(() => img.evaluate((el) => (el as HTMLImageElement).naturalWidth)).toBe(1)
+  // an image added while a comment is still on its way stays in the box
+  let release = () => {}
+  const held = new Promise<void>((done) => { release = done })
+  await page.route('**/api/pages/*/comments', async (route) => {
+    if (route.request().method() === 'POST') await held
+    await route.continue()
+  })
+  await box.fill('One more thing')
+  await page.locator('.side-panel .btn-primary').last().click()
+  await page.locator('.side-panel input[type=file]').last().setInputFiles({ name: 'later.png', mimeType: 'image/png', buffer: png })
+  await expect(box).toHaveValue(/One more thing\s+!\[later\]/)
+  release()
+  await expect(page.locator('.side-panel')).toContainText('One more thing')
+  await expect(box).toHaveValue(/^!\[later\]\(\/api\/attachments\/[0-9a-f-]+\/content\)\s*$/)
+  await page.unroute('**/api/pages/*/comments')
   // search (index updates asynchronously)
   await expect
     .poll(async () => page.evaluate(async () => (await (await fetch('/api/search?q=mobile')).json()).length), { timeout: 20_000 })

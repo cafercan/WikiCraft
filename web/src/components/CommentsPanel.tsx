@@ -147,7 +147,8 @@ function Composer({ pageId, placeholder, onSubmit, autoFocus, onCancel, initial,
     setBusy(true)
     try {
       await onSubmit(text)
-      setText('')
+      // what was added while the comment was on its way (an image that finished uploading) stays
+      setText((now) => (now.startsWith(text) ? now.slice(text.length).trimStart() : ''))
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e))
     } finally {
