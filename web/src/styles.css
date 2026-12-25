@@ -265,11 +265,11 @@ table.list tr:hover td { background: var(--bg-soft); }
 .ProseMirror .selectedCell::after { content: ''; position: absolute; inset: 0; background: var(--accent-soft); opacity: .6; pointer-events: none; }
 .ProseMirror .column-resize-handle { position: absolute; inset-inline-end: -2px; top: 0; bottom: 0; width: 4px; background: var(--accent); pointer-events: none; }
 .tableWrapper { overflow-x: auto; }
-/* a table wider than the page: a scrollbar that stays in view (TableScrollbar.ts) */
+/* a table or board wider than the page: a scrollbar that stays in view (TableScrollbar.ts) */
 .table-scrollbar { position: fixed; z-index: 3; height: 12px; padding: 2px 0; background: var(--bg-soft); border-radius: 6px; touch-action: none; user-select: none; }
 .table-scrollbar-thumb { position: absolute; top: 2px; bottom: 2px; border-radius: 4px; background: var(--text-faint); opacity: .55; }
 .table-scrollbar:hover > .table-scrollbar-thumb, .table-scrollbar[data-dragging] > .table-scrollbar-thumb { opacity: 1; }
-@media (hover: hover) and (pointer: fine) { .ProseMirror .tableWrapper { scrollbar-width: none; } }
+@media (hover: hover) and (pointer: fine) { .ProseMirror .tableWrapper, .props-board { scrollbar-width: none; } }
 @media not all and (hover: hover) and (pointer: fine) { .table-scrollbar { display: none; } }
 /* readers sort by a column: a sorted copy stands in for the table */
 .tableWrapper[data-sorted] > table:not(.table-sorted-copy) { display: none; }

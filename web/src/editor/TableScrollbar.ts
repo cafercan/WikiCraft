@@ -1,4 +1,4 @@
-// A sideways scrollbar for tables that are wider than the page. The browser's own is at the end
+// A sideways scrollbar for tables and boards that are wider than the page. The browser's own is at the end
 // of the table, often far below the window, and many systems hide it until it's used. This one
 // is at the bottom of the window while the table goes on below it, else right below the table.
 //

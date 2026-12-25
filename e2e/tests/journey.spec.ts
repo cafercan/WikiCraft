@@ -2004,6 +2004,65 @@ test('page properties: typed values in a panel, and a properties report that fil
   await ctx.close()
 })
 
+test('a board wider than the page has a scrollbar that stays in view', async ({ browser }) => {
+  const ctx = await browser.newContext({ storageState: ownerState })
+  const headers = { 'x-wikicraft': '1' }
+  const create = async (title: string, parentId?: string) => {
+    const r = await ctx.request.post('/api/pages', { headers, data: { spaceKey: 'PRODUCT', title, parentId, markdown: title } })
+    expect(r.status()).toBe(201)
+    return (await r.json()).id as string
+  }
+  const parent = await create('Many stages')
+  // eight columns, the first one taller than the window
+  for (let i = 0; i < 20; i++) {
+    const id = await create(`Step ${i + 1}`, parent)
+    await ctx.request.put(`/api/pages/${id}/properties`, { headers, data: { properties: [{ key: 'Stage', type: 'select', value: `Stage ${Math.max(1, i - 11)}` }] } })
+  }
+  const views = JSON.stringify([
+    { name: 'All', group: 'Stage' },
+    { name: 'One', group: 'Stage', groupHidden: 'Stage 2, Stage 3, Stage 4, Stage 5, Stage 6, Stage 7, Stage 8' },
+    { name: 'List', headings: 'Stage' },
+  ])
+  await ctx.request.put(`/api/pages/${parent}/content`, { headers, data: { content: { type: 'doc', content: [{ type: 'macro', attrs: { name: 'detailssummary', params: { parent: '@self', group: 'Stage', views } } }] } } })
+
+  const page = await ctx.newPage()
+  await page.goto(`/pages/${parent}`)
+  const board = page.locator('.props-board')
+  await expect(board.locator('.props-board-card')).toHaveCount(20)
+  const bar = page.locator('.table-scrollbar')
+  const atWindowBottom = async () => {
+    const b = await bar.boundingBox()
+    return b && Math.round(b.y + b.height) === page.viewportSize()!.height
+  }
+  await expect.poll(atWindowBottom).toBe(true)
+
+  // dragged to the end, the last column is in view
+  const last = page.getByRole('region', { name: 'Stage 8', exact: true })
+  await expect(last).not.toBeInViewport()
+  const thumb = (await bar.locator('.table-scrollbar-thumb').boundingBox())!
+  await page.mouse.move(thumb.x + 10, thumb.y + 4)
+  await page.mouse.down()
+  await page.mouse.move(thumb.x + 2000, thumb.y + 4, { steps: 5 })
+  await page.mouse.up()
+  await expect(last).toBeInViewport({ ratio: 0.5 })
+
+  // none for the views that fit the page
+  await page.getByRole('tab', { name: 'One', exact: true }).click()
+  await expect(board.locator('.props-board-col')).toHaveCount(1)
+  await expect(bar).toHaveCount(0)
+  await page.getByRole('tab', { name: 'All', exact: true }).click()
+  await expect(bar).toHaveCount(1)
+  await page.getByRole('tab', { name: 'List', exact: true }).click()
+  await expect(bar).toHaveCount(0)
+  await page.getByRole('tab', { name: 'All', exact: true }).click()
+  await expect(bar).toHaveCount(1)
+
+  // gone with the page
+  await page.getByRole('link', { name: 'Product', exact: false }).first().click()
+  await expect(bar).toHaveCount(0)
+  await ctx.close()
+})
+
 test('a multi-select property takes several labels, and a board shows the page in the column of each', async ({ browser }) => {
   const ctx = await browser.newContext({ storageState: ownerState })
   const headers = { 'x-wikicraft': '1' }

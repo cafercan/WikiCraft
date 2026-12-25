@@ -12,6 +12,7 @@ import { useToast } from '../ui'
 import { api, formatBytes, formatDate, formatDateOnly, type Attachment, type Page, type PageProperty } from '../api'
 import { PropertyValue } from '../components/PageProperties'
 import { LineIcon, parseSymbol } from '../icons'
+import { TableScrollbar } from './TableScrollbar'
 
 type Params = Record<string, string>
 
@@ -292,8 +293,24 @@ function PropertiesBoard({ rows, group, first, hidden, hideEmpty, fields, colors
     }
     await qc.invalidateQueries({ queryKey })
   }
+  // the browser's own scrollbar is below the longest column, often out of view
+  const board = useRef<HTMLDivElement>(null)
+  const checkWidth = useRef(() => {})
+  useEffect(() => {
+    const el = board.current!
+    const bar = new TableScrollbar(el)
+    checkWidth.current = () => bar.setActive(el.scrollWidth > el.clientWidth + 1)
+    const size = new ResizeObserver(() => checkWidth.current())
+    size.observe(el)
+    return () => {
+      size.disconnect()
+      bar.destroy()
+    }
+  }, [])
+  // columns come and go in a board of the same size
+  useEffect(() => checkWidth.current())
   return (
-    <div className="props-board">
+    <div className="props-board" ref={board}>
       {shown.map(({ name, color }) => {
         const cards = rows.filter((r) => isIn(r, name))
         return (
