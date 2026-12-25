@@ -3,11 +3,11 @@
 //!
 //! Text is cut into words ([`WordTokenizer`]: letters and digits; Chinese, Japanese and Korean,
 //! written without spaces, as overlapping character pairs), lower-cased and folded to ASCII
-//! (`cafe` finds `Café`). Titles and bodies are indexed a second time with a stemmer for the
-//! workspace's language (`Seiten` finds `Seite`). Words of a query that occur nowhere in the
-//! index are matched with typos allowed (one edit from 5 letters, two from 9), and the last word
-//! also as a prefix (search as you type). The index rebuilds itself in the background when its
-//! layout ([`INDEX_FORMAT`]) or language changes.
+//! (`cafe` finds `Café`, `istanbul` finds `İstanbul`). Titles and bodies are indexed a second time
+//! with a stemmer for the workspace's language (`Seiten` finds `Seite`). Words of a query that
+//! occur nowhere in the index are matched with typos allowed (one edit from 5 letters, two from
+//! 9), and the last word also as a prefix (search as you type). The index rebuilds itself in the
+//! background when its layout ([`INDEX_FORMAT`]) or language changes.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -75,7 +75,7 @@ struct Fields {
 }
 
 /// Bumped when the index's fields or text analysis change: the index is rebuilt at startup.
-const INDEX_FORMAT: u32 = 2;
+const INDEX_FORMAT: u32 = 3;
 /// text analyzers: words, and words reduced to their stem
 const WORDS: &str = "wc_words";
 const STEMS: &str = "wc_stems";
@@ -513,8 +513,11 @@ impl SearchIndex {
 
 /// Words of the query reduced to letters/digits (safe to splice into `to_tsquery`).
 fn tsquery_prefix(q: &str) -> String {
-    let words: Vec<String> =
-        q.split_whitespace().map(|w| w.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase()).filter(|w| !w.is_empty()).collect();
+    let words: Vec<String> = plain_capital_i(q)
+        .split_whitespace()
+        .map(|w| w.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase())
+        .filter(|w| !w.is_empty())
+        .collect();
     match words.split_last() {
         Some((last, rest)) => {
             let mut parts: Vec<String> = rest.to_vec();
@@ -684,6 +687,12 @@ fn is_cjk(c: char) -> bool {
         | 0xA960..=0xA97F | 0xAC00..=0xD7FF | 0xF900..=0xFAFF | 0xFF66..=0xFF9F | 0x20000..=0x2FA1F)
 }
 
+/// The Turkish `İ` as `I`. Its lower case is an `i` and a separate combining dot, which neither the
+/// ASCII folding removes nor a typed `i` matches.
+fn plain_capital_i(text: &str) -> String {
+    text.replace('İ', "I")
+}
+
 /// Words: runs of letters and digits; runs of Chinese, Japanese or Korean characters become
 /// overlapping pairs (日本語 → 日本, 本語), the usual way to search text without spaces.
 #[derive(Clone, Default)]
@@ -724,7 +733,7 @@ fn words(text: &str) -> Vec<Token> {
     let mut out: Vec<Token> = Vec::new();
     let mut push = |text: &str, from: usize, to: usize| {
         let position = out.len();
-        out.push(Token { offset_from: from, offset_to: to, position, text: text[from..to].to_string(), position_length: 1 });
+        out.push(Token { offset_from: from, offset_to: to, position, text: plain_capital_i(&text[from..to]), position_length: 1 });
     };
     let mut chars = text.char_indices().peekable();
     while let Some((start, c)) = chars.next() {
@@ -780,6 +789,18 @@ mod tests {
         assert_eq!(tokens(&mut a, "字"), ["字"]);
         let w = words("ab 日本");
         assert_eq!((w[1].offset_from, w[1].offset_to, w[1].position), (3, 9, 1));
+    }
+
+    #[test]
+    fn dotted_capital_i_is_an_i() {
+        let mut a = words_analyzer();
+        assert_eq!(tokens(&mut a, "İthalat ithalat ITHALAT DİZİN"), ["ithalat", "ithalat", "ithalat", "dizin"]);
+        let mut en = stems_analyzer("en");
+        assert_eq!(tokens(&mut en, "İstanbul"), tokens(&mut en, "istanbul"));
+        // offsets still point into the text as written
+        let w = words("İyi gün");
+        assert_eq!((w[0].offset_from, w[0].offset_to, w[1].offset_from), (0, 4, 5));
+        assert_eq!(tsquery_prefix("Yeni İtha"), "yeni & itha:*");
     }
 
     #[test]

@@ -404,6 +404,20 @@ async fn search_filters_and_comments() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn search_finds_dotted_capital_i() {
+    let app = common::spawn().await;
+    let owner = app.setup().await;
+    app.post(&owner, "/spaces", json!({"key": "TR", "name": "Turkish"})).await;
+    app.post(&owner, "/pages", json!({"spaceKey": "TR", "title": "İthalat Kayıtları", "markdown": "İstanbul limanı"})).await;
+    app.eventually(|| async { (app.get(&owner, "/search?q=liman").await.1.as_array().unwrap().len() == 1).then_some(()) }).await;
+    // as written, in lower case, in capitals without the dot, and while typing; title and text
+    for q in ["%C4%B0thalat", "ithalat", "ITHALAT", "itha", "%C4%B0stanbul", "istanbul", "istan"] {
+        let (_, r) = app.get(&owner, &format!("/search?q={q}")).await;
+        assert_eq!(r.as_array().unwrap().len(), 1, "{q}: {r}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn markdown_conversion_for_paste() {
     let app = common::spawn().await;
     let owner = app.setup().await;
