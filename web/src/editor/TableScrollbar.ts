@@ -36,9 +36,10 @@ export class TableScrollbar {
         // capture: the page scrolls in an element of its own, and the table in its wrapper
         window.addEventListener('scroll', this.schedule, { capture: true, passive: true })
         window.addEventListener('resize', this.schedule)
-        // text above the table changes: the page (and one this page is included in) gets taller
+        // the table moves when text above it changes (the page, and one this page is included in,
+        // gets taller) or something appears above the page, like the toolbar
         this.layout = new ResizeObserver(this.schedule)
-        for (let el = this.wrapper.closest('.ProseMirror'); el; el = el.parentElement?.closest('.ProseMirror') ?? null) this.layout.observe(el)
+        for (let el = this.wrapper.parentElement; el && !el.matches('.main'); el = el.parentElement) this.layout.observe(el)
       } else this.detach()
     }
     if (active) this.schedule()
