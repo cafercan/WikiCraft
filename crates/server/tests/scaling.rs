@@ -43,6 +43,11 @@ async fn postgres_search_backend() {
         })
         .await;
     assert_eq!(h[0]["title"], "Roadmap 2027");
+    // İ while typing (its Unicode lower case is an i and a separate dot)
+    app.post(&owner, "/pages", json!({"spaceKey": "PG", "title": "İthalat Kayıtları", "markdown": "x"})).await;
+    app.eventually(|| async { (app.get(&owner, "/search?q=itha").await.1.as_array().unwrap().len() == 1).then_some(()) }).await;
+    let (_, h) = app.get(&owner, "/search?q=%C4%B0tha").await;
+    assert_eq!(h.as_array().unwrap().len(), 1, "{h}");
     // restrictions apply
     let (_, h) = app.get(&member, "/search?q=kangaroo").await;
     assert_eq!(h.as_array().unwrap().len(), 1);
