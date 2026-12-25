@@ -23,16 +23,25 @@ pub struct Peer {
 
 impl Peer {
     pub async fn connect(base: &str, page: &str, token: &str) -> Peer {
+        Peer::reconnect(base, page, token, ydoc::new_doc()).await
+    }
+
+    /// Connects with a document that already has content, like a tab whose connection dropped.
+    pub async fn reconnect(base: &str, page: &str, token: &str, doc: yrs::Doc) -> Peer {
         let url = format!("{}/api/pages/{page}/collab", base.replace("http://", "ws://"));
         let mut req = url.into_client_request().unwrap();
         req.headers_mut().insert("authorization", format!("Bearer {token}").parse().unwrap());
         let (ws, _) = tokio_tungstenite::connect_async(req).await.expect("ws connect");
-        let mut p = Peer { ws, doc: ydoc::new_doc() };
-        // ask for the server state
-        let sv = p.doc.transact().state_vector();
-        p.send(Message::Sync(SyncMessage::SyncStep1(sv))).await;
-        p.pump_until(|m| matches!(m, Message::Sync(SyncMessage::SyncStep2(_)))).await;
+        let mut p = Peer { ws, doc };
+        p.sync().await;
         p
+    }
+
+    /// Asks for the server's state; it has handled everything sent before when this returns.
+    pub async fn sync(&mut self) {
+        let sv = self.doc.transact().state_vector();
+        self.send(Message::Sync(SyncMessage::SyncStep1(sv))).await;
+        self.pump_until(|m| matches!(m, Message::Sync(SyncMessage::SyncStep2(_)))).await;
     }
 
     pub async fn send(&mut self, m: Message) {
@@ -75,6 +84,19 @@ impl Peer {
         self.send(Message::Sync(SyncMessage::Update(update))).await;
     }
 
+    /// Deletes the last block and sends the resulting update.
+    pub async fn delete_last_block(&mut self) {
+        let before = self.doc.transact().state_vector();
+        {
+            let frag = self.doc.get_or_insert_xml_fragment(ydoc::FIELD);
+            let mut txn = self.doc.transact_mut();
+            let last = frag.len(&txn) - 1;
+            frag.remove_range(&mut txn, last, 1);
+        }
+        let update = self.doc.transact().encode_state_as_update_v1(&before);
+        self.send(Message::Sync(SyncMessage::Update(update))).await;
+    }
+
     pub fn text(&self) -> String {
         wikicraft_doc_model::text::plain_text(&ydoc::doc_to_pm(&self.doc))
     }
@@ -83,9 +105,18 @@ impl Peer {
 impl Peer {
     /// Waits until the document text contains `needle`.
     pub async fn wait_for_text(&mut self, needle: &str) {
+        self.wait_until(needle, true).await;
+    }
+
+    /// Waits until the document text no longer contains `needle`.
+    pub async fn wait_for_removal(&mut self, needle: &str) {
+        self.wait_until(needle, false).await;
+    }
+
+    async fn wait_until(&mut self, needle: &str, present: bool) {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-        while !self.text().contains(needle) {
-            assert!(tokio::time::Instant::now() < deadline, "timed out waiting for {needle:?}; have {:?}", self.text());
+        while self.text().contains(needle) != present {
+            assert!(tokio::time::Instant::now() < deadline, "timed out waiting for {needle:?} (present: {present}); have {:?}", self.text());
             let _ = tokio::time::timeout(Duration::from_millis(500), self.pump_until(|m| matches!(m, Message::Sync(SyncMessage::Update(_))))).await;
         }
     }
