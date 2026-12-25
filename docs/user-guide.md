@@ -147,9 +147,20 @@ values used before. Click a property's name to change or remove it. Properties a
 copied with the page, and part of exports (a table in HTML, front matter in Markdown).
 
 `/properties` inserts a **properties report**: a table of the pages in this space and their
-properties. Editors set its labels, columns and conditions with the filter button, for example
-`Status = Done; Effort >= 3; Owner ~ Ann` (`=`, `!=`, `~` contains, and `<`, `>`, `<=`, `>=` for
-numbers and dates). Confluence-style properties tables (a two-column table with the names in
+properties. Editors choose what it shows with *View settings* at its top right: which properties
+and in which order, filters (*is*, *contains*, and `<`, `>`, `≤`, `≥` for numbers and dates), the
+sort order, and whether it lists the whole space, only the pages directly below this page, or the
+pages with certain labels.
+
+As a **board**, the report has a column for each value of a property, such as *Status*. Drag a
+card to another column, or use its **…** menu, to give the page that value; this is only offered
+for pages you may edit. A text property that holds several values (`Ann, Ben`) puts the page in the
+column of each. Columns can be moved, hidden and coloured, and *New page* in a column adds a page
+with that value when the board shows the pages below this one. The **+** next to the name adds
+another view of the same pages, a table or a board, as a tab. Which tab is open is remembered for
+each reader; exports contain the first one as a table, in its sort order.
+
+Confluence-style properties tables (a two-column table with the names in
 header cells) count as properties too. Markdown files with front matter (`status: draft`,
 `due: 2026-12-01`) get their keys as properties when imported, and so do the pages of a Notion
 database (from its columns).

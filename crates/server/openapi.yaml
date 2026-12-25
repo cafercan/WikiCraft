@@ -6125,6 +6125,13 @@ paths:
         required: false
         description: conditions such as Status = Done; Effort >= 3 (=, !=, ~ contains, <, <=, >, >=)
         schema: *id001
+      - name: parent
+        in: query
+        required: false
+        description: only the pages directly below this one (page id)
+        schema:
+          type: string
+          format: uuid
       - name: max
         in: query
         required: false
@@ -6132,7 +6139,7 @@ paths:
         schema: *id005
       responses:
         '200':
-          description: OK
+          description: "columns, and rows with the page, its properties as text, its typed values, and canEdit: whether the caller may edit the page"
         4XX:
           description: Error
           content:

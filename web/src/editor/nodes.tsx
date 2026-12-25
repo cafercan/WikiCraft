@@ -986,7 +986,7 @@ function MacroView({ node, extension, editor, updateAttributes }: ReactNodeViewP
   if (LIVE_MACROS.has(name)) {
     return (
       <NodeViewWrapper className="block-card live-macro" contentEditable={false} data-macro={name}>
-        <LiveMacro name={name} params={params} pageId={extension.options.pageId as string} onParams={editable ? (p) => updateAttributes({ params: p }) : undefined} />
+        <LiveMacro id={(node.attrs.blockId as string | null) ?? undefined} name={name} params={params} pageId={extension.options.pageId as string} onParams={editable ? (p) => updateAttributes({ params: p }) : undefined} />
         {/* an imported macro's fallback text stays in the page, behind the live view */}
         {node.content.size > 0 && <NodeViewContent style={{ display: 'none' }} />}
       </NodeViewWrapper>
