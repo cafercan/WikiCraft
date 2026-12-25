@@ -488,3 +488,81 @@ async fn cql_queries() {
     assert_eq!(titles(&v), s(&["Database runbook"]));
     let _ = ann_id;
 }
+
+/// A property with several labels: stored as a list, found and filtered by each of them.
+#[tokio::test(flavor = "multi_thread")]
+async fn multi_select_properties() {
+    let app = common::spawn().await;
+    let owner = app.setup().await;
+    app.post(&owner, "/spaces", json!({"key": "PRJ", "name": "Projects"})).await;
+    let mut ids = std::collections::HashMap::new();
+    for title in ["Apollo", "Borealis", "Cassini"] {
+        let (_, page) = app.post(&owner, "/pages", json!({"spaceKey": "PRJ", "title": title})).await;
+        ids.insert(title, page["id"].as_str().unwrap().to_string());
+    }
+    let team = |title: &str, value: Value| {
+        let path = format!("/pages/{}/properties", ids[title]);
+        let (app, owner) = (&app, &owner);
+        async move { app.put(owner, &path, json!({"properties": [{"key": "Team", "type": "multiselect", "value": value}]})).await }
+    };
+
+    // a list or its text; no blanks, no label twice
+    let (st, r) = team("Apollo", json!(["Joanna  Lee", " ben ", "BEN", ""])).await;
+    assert_eq!(st, 200, "{r}");
+    assert_eq!(r["properties"][0], json!({"key": "Team", "type": "multiselect", "value": ["Joanna Lee", "ben"], "label": null}));
+    let (_, r) = team("Borealis", json!("Ben, Cyd,")).await;
+    assert_eq!(r["properties"][0]["value"], json!(["Ben", "Cyd"]));
+    for empty in [json!([]), json!([" "]), json!(""), json!(null)] {
+        let (st, r) = team("Cassini", empty).await;
+        assert_eq!((st, &r["properties"][0]["value"]), (200, &Value::Null));
+    }
+    for (bad, why) in [(json!([1]), "not a label"), (json!({"a": "b"}), "not a list"), (json!(["x".repeat(201)]), "a long label")] {
+        assert_eq!(team("Cassini", bad).await.0, 400, "{why}");
+    }
+    let (st, _) = app
+        .put(&owner, &format!("/pages/{}/properties", ids["Cassini"]), json!({"properties": [{"key": "Status", "type": "select", "value": ["a", "b"]}]}))
+        .await;
+    assert_eq!(st, 400, "other types take one value");
+    team("Cassini", json!(["Dee"])).await;
+
+    // suggestions are the labels, not their combinations
+    let (_, keys) = app.get(&owner, "/spaces/PRJ/properties").await;
+    assert_eq!(keys[0]["type"], "multiselect");
+    let mut labels: Vec<String> = keys[0]["values"].as_array().unwrap().iter().map(|v| v.as_str().unwrap().to_lowercase()).collect();
+    labels.sort();
+    labels.dedup();
+    assert_eq!(labels, ["ben", "cyd", "dee", "joanna lee"]);
+
+    // report filters and CQL: `=` is "has this label"
+    let titles = |rows: &Value, title: fn(&Value) -> &Value| {
+        let mut t: Vec<String> = rows.as_array().unwrap().iter().map(|r| title(r).as_str().unwrap().to_string()).collect();
+        t.sort();
+        t
+    };
+    for (filter, want) in [
+        ("Team = ben", vec!["Apollo", "Borealis"]),
+        ("Team = anna", vec![]),
+        ("Team ~ anna", vec!["Apollo"]),
+        ("Team != Ben", vec!["Cassini"]),
+        ("Team = Ben; Team = Cyd", vec!["Borealis"]),
+        ("Team = Ben, Cyd", vec!["Borealis"]),
+    ] {
+        let (_, r) = app.get(&owner, &format!("/reports/properties?spaces=PRJ&where={}", urlencode(filter))).await;
+        assert_eq!(titles(&r["rows"], |r| &r["page"]["title"]), want, "{filter}");
+    }
+    let (_, r) = app.get(&owner, "/reports/properties?spaces=PRJ").await;
+    let apollo = r["rows"].as_array().unwrap().iter().find(|x| x["page"]["title"] == "Apollo").unwrap();
+    assert_eq!(apollo["properties"]["Team"], "Joanna Lee, ben");
+    assert_eq!(apollo["values"]["Team"]["value"], json!(["Joanna Lee", "ben"]));
+    for (cql, want) in [
+        ("property[Team] = Ben", vec!["Apollo", "Borealis"]),
+        ("property[Team] in (cyd, dee)", vec!["Borealis", "Cassini"]),
+        ("property[Team] = anna", vec![]),
+        ("property[Team] ~ anna", vec!["Apollo"]),
+    ] {
+        let (st, r) = app.get(&owner, &format!("/reports/pages?cql={}", urlencode(cql))).await;
+        assert_eq!(st, 200, "{r}");
+        let rows = if r.is_array() { &r } else { &r["pages"] };
+        assert_eq!(titles(rows, |r| &r["title"]), want, "{cql}");
+    }
+}

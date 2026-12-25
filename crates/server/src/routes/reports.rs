@@ -239,7 +239,7 @@ async fn property_rows(state: &AppState, p: &Principal, q: &ReportQuery) -> ApiR
                 props.push((k, v));
             }
         }
-        if (!by_label && props.is_empty()) || !page_props::matches(&props, &conds) {
+        if (!by_label && props.is_empty()) || !page_props::matches(&props, &typed, &conds) {
             continue;
         }
         out.push((r, props, typed));

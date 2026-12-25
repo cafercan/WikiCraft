@@ -1,5 +1,5 @@
-//! Page properties: typed key/value fields (text, number, date, person, select, URL, page
-//! link) shown in a panel above the page body. They are searchable, copied with the page,
+//! Page properties: typed key/value fields (text, number, date, person, select, multi-select, URL,
+//! page link) shown in a panel above the page body. They are searchable, copied with the page,
 //! exported as Markdown front matter, and properties reports can show and filter by them.
 
 use std::collections::{HashMap, HashSet};
@@ -17,7 +17,7 @@ use crate::error::{ApiError, ApiResult};
 use crate::routes::search::{filter_visible, visible_spaces};
 use crate::routes::spaces::load_space;
 
-pub const KINDS: &[&str] = &["text", "number", "date", "user", "select", "url", "page"];
+pub const KINDS: &[&str] = &["text", "number", "date", "user", "select", "multiselect", "url", "page"];
 const MAX_PROPERTIES: usize = 50;
 
 #[derive(Debug, Clone, Serialize, sqlx::FromRow)]
@@ -45,6 +45,29 @@ impl Property {
             _ => self.text_value.clone(),
         }
     }
+
+    /// The labels of a multi-select.
+    fn labels(&self) -> impl Iterator<Item = &str> {
+        self.text_value.split(LABEL_SEPARATOR).filter(|_| self.kind == "multiselect")
+    }
+}
+
+/// Between the labels of a multi-select in its text. Labels have no commas, so the text can be
+/// taken apart again.
+const LABEL_SEPARATOR: &str = ", ";
+
+/// The labels of a multi-select from a list or from text with commas, without blanks and
+/// repeated ones, and their text. `None`: not a list of labels.
+pub fn label_list(value: &Value) -> Option<(Vec<String>, String)> {
+    let texts: Vec<&str> = match value {
+        Value::String(s) => vec![s],
+        Value::Array(a) => a.iter().map(Value::as_str).collect::<Option<_>>()?,
+        _ => return None,
+    };
+    let mut seen = HashSet::new();
+    let labels: Vec<String> = texts.iter().flat_map(|t| t.split(',')).map(clean_key).filter(|l| !l.is_empty() && seen.insert(l.to_lowercase())).collect();
+    let text = labels.join(LABEL_SEPARATOR);
+    Some((labels, text))
 }
 
 /// The properties of several pages, with names and titles resolved for `p` (pages `p`
@@ -121,6 +144,13 @@ fn bad(msg: impl Into<String>) -> ApiError {
 async fn normalize(state: &AppState, p: &Principal, ws: Uuid, key: &str, kind: &str, value: Value) -> ApiResult<(Option<Value>, String)> {
     if !KINDS.contains(&kind) {
         return Err(bad(format!("unknown property type \"{kind}\"")));
+    }
+    if kind == "multiselect" && !value.is_null() {
+        let (labels, text) = label_list(&value).ok_or_else(|| bad(format!("\"{key}\": not a valid {kind} value")))?;
+        if labels.iter().any(|l| l.chars().count() > 200) || text.chars().count() > 5000 {
+            return Err(bad(format!("\"{key}\" is too long")));
+        }
+        return Ok(((!labels.is_empty()).then(|| json!(labels)), text));
     }
     let s = match &value {
         Value::Null => return Ok((None, String::new())),
@@ -246,7 +276,7 @@ pub struct KeyUse {
     #[serde(rename = "type")]
     kind: String,
     pages: usize,
-    /// the most used text and select values
+    /// the most used text and select values, and labels of multi-selects
     values: Vec<String>,
 }
 
@@ -275,7 +305,11 @@ pub async fn space_keys(State(state): State<AppState>, MaybeUser(user): MaybeUse
     for (_, key, kind, text) in rows.into_iter().filter(|r| visible.contains(&r.0)) {
         let a = by_key.entry(key.to_lowercase()).or_insert_with(|| Acc { key: key.clone(), kinds: HashMap::new(), pages: 0, values: HashMap::new() });
         a.pages += 1;
-        if (kind == "select" || kind == "text") && !text.is_empty() && text.chars().count() <= 100 {
+        if kind == "multiselect" {
+            for label in text.split(LABEL_SEPARATOR).filter(|l| !l.is_empty()) {
+                *a.values.entry(label.to_string()).or_default() += 1;
+            }
+        } else if (kind == "select" || kind == "text") && !text.is_empty() && text.chars().count() <= 100 {
             *a.values.entry(text).or_default() += 1;
         }
         *a.kinds.entry(kind).or_default() += 1;
@@ -318,7 +352,7 @@ pub fn parse_conditions(s: &str) -> Vec<Condition> {
 
 /// Whether a page's properties (key → display text) meet every condition. Numbers compare
 /// as numbers, everything else case-insensitively (ISO dates sort as text).
-pub fn matches(props: &[(String, String)], conds: &[Condition]) -> bool {
+pub fn matches(props: &[(String, String)], typed: &[Property], conds: &[Condition]) -> bool {
     conds.iter().all(|c| {
         let v = props.iter().find(|(k, _)| k.eq_ignore_ascii_case(&c.key)).map(|(_, v)| v.as_str());
         let Some(v) = v.filter(|v| !v.is_empty()) else {
@@ -330,9 +364,14 @@ pub fn matches(props: &[(String, String)], conds: &[Condition]) -> bool {
             (Ok(x), Ok(y)) => x.partial_cmp(&y),
             _ => Some(a.cmp(&b)),
         };
+        // a multi-select also equals each of its labels
+        let is = || {
+            let labels = || typed.iter().filter(|t| t.key.eq_ignore_ascii_case(&c.key)).flat_map(Property::labels);
+            a == b || ord == Some(std::cmp::Ordering::Equal) || labels().any(|l| l.to_lowercase() == b)
+        };
         match c.op {
-            "=" => a == b || ord == Some(std::cmp::Ordering::Equal),
-            "!=" => !(a == b || ord == Some(std::cmp::Ordering::Equal)),
+            "=" => is(),
+            "!=" => !is(),
             "~" => a.contains(&b),
             "<" => ord == Some(std::cmp::Ordering::Less),
             "<=" => matches!(ord, Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)),
@@ -345,7 +384,7 @@ pub fn matches(props: &[(String, String)], conds: &[Condition]) -> bool {
 
 /// Properties from Markdown front matter: our own export's `properties: {…}` flow mapping
 /// and any other plain `key: value` line (Obsidian style). Types are inferred: numbers,
-/// ISO dates and web addresses; everything else is text.
+/// ISO dates, web addresses and lists of labels; everything else is text.
 pub fn from_front_matter(fm: &str) -> Vec<PropertyIn> {
     const RESERVED: [&str; 7] = ["title", "labels", "tags", "created", "updated", "aliases", "properties"];
     let mut out: Vec<PropertyIn> = Vec::new();
@@ -370,6 +409,7 @@ pub fn from_front_matter(fm: &str) -> Vec<PropertyIn> {
                     ("text", Value::String(s))
                 }
             }
+            Value::Array(_) if label_list(&v).is_some_and(|(labels, _)| !labels.is_empty()) => ("multiselect", v),
             _ => return,
         };
         out.push(PropertyIn { key, kind: kind.into(), value });
@@ -439,19 +479,19 @@ mod tests {
         assert_eq!(c[1], Condition { key: "Effort".into(), op: ">=", value: "3".into() });
         assert_eq!(c[4].value, "Beta");
         let page = props(&[("status", "done"), ("Effort", "12"), ("Owner", "Ann Lee"), ("Due", "2026-11-30")]);
-        assert!(matches(&page, &c), "numbers compare as numbers (12 >= 3), dates as text");
-        assert!(!matches(&page, &parse_conditions("Effort < 4")));
-        assert!(matches(&page, &parse_conditions("Effort = 12.0")));
-        assert!(matches(&page, &parse_conditions("Phase != Beta")), "a missing value is not equal");
-        assert!(!matches(&page, &parse_conditions("Phase = Beta")));
-        assert!(matches(&page, &parse_conditions("Phase =")), "empty means unset");
-        assert!(!matches(&page, &parse_conditions("Status =")));
+        assert!(matches(&page, &[], &c), "numbers compare as numbers (12 >= 3), dates as text");
+        assert!(!matches(&page, &[], &parse_conditions("Effort < 4")));
+        assert!(matches(&page, &[], &parse_conditions("Effort = 12.0")));
+        assert!(matches(&page, &[], &parse_conditions("Phase != Beta")), "a missing value is not equal");
+        assert!(!matches(&page, &[], &parse_conditions("Phase = Beta")));
+        assert!(matches(&page, &[], &parse_conditions("Phase =")), "empty means unset");
+        assert!(!matches(&page, &[], &parse_conditions("Status =")));
     }
 
     #[test]
     fn front_matter_properties() {
         let p = from_front_matter(
-            "title: \"Plan\"\ntags: [a]\nproperties: {\"Status\": \"Done\", \"Effort\": 3}\nstatus: ignored-dup\ndue: 2026-12-01\nsource: https://example.com/x\nrating: 4.5\nnested:\n  child: 1\ndraft: true",
+            "title: \"Plan\"\ntags: [a]\nproperties: {\"Status\": \"Done\", \"Effort\": 3, \"Team\": [\"Ann\", \"Ben\"], \"Odd\": [1]}\nstatus: ignored-dup\ndue: 2026-12-01\nsource: https://example.com/x\nrating: 4.5\nnested:\n  child: 1\ndraft: true",
         );
         let got: Vec<(String, String, Value)> = p.into_iter().map(|p| (p.key, p.kind, p.value)).collect();
         assert_eq!(
@@ -459,6 +499,7 @@ mod tests {
             vec![
                 ("Status".into(), "text".into(), json!("Done")),
                 ("Effort".into(), "number".into(), json!(3)),
+                ("Team".into(), "multiselect".into(), json!(["Ann", "Ben"])),
                 ("due".into(), "date".into(), json!("2026-12-01")),
                 ("source".into(), "url".into(), json!("https://example.com/x")),
                 ("rating".into(), "number".into(), json!(4.5)),

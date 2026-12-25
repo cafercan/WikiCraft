@@ -2,13 +2,14 @@ import { t as tr } from '../i18n'
 import { useEffect, useMemo, useRef, useState, type ComponentType } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlignLeft, Calendar, CircleDot, FileText, Hash, Link2, Plus, Trash2, User, X } from 'lucide-react'
-import { api, formatDateOnly, type Page, type PageProperty, type PropertyType, type SearchHit } from '../api'
+import { AlignLeft, Calendar, CircleDot, FileText, Hash, Link2, Plus, Tags, Trash2, User, X } from 'lucide-react'
+import { api, formatDateOnly, type Page, type PageProperty, type PropertyData, type PropertyType, type SearchHit } from '../api'
 import { Avatar, useToast } from '../ui'
 
 export const PROPERTY_TYPES: { type: PropertyType; label: string; icon: ComponentType<{ size?: number; className?: string }> }[] = [
   { type: 'text', label: tr('Text'), icon: AlignLeft },
   { type: 'select', label: tr('Select'), icon: CircleDot },
+  { type: 'multiselect', label: tr('Multi-select'), icon: Tags },
   { type: 'number', label: tr('Number'), icon: Hash },
   { type: 'date', label: tr('Date'), icon: Calendar },
   { type: 'user', label: tr('Person'), icon: User },
@@ -32,6 +33,12 @@ function tone(v: string) {
   return ['info', 'note', 'success', 'warning', 'error', 'neutral'][h % 6]
 }
 
+/** The labels in a value; a comma separates them in text. No label twice. */
+function labelsOf(v: PropertyData) {
+  const all = (Array.isArray(v) ? v : String(v ?? '').split(',')).map((l) => l.trim()).filter(Boolean)
+  return all.filter((l, i) => all.findIndex((x) => x.toLowerCase() === l.toLowerCase()) === i)
+}
+
 function shortUrl(u: string) {
   try {
     const url = new URL(u)
@@ -51,6 +58,8 @@ export function PropertyValue({ prop }: { prop: Pick<PageProperty, 'type' | 'val
   switch (prop.type) {
     case 'select':
       return <span className="prop-chip" data-tone={tone(String(v))}>{String(v)}</span>
+    case 'multiselect':
+      return <span className="prop-chips">{labelsOf(v).map((l) => <span key={l} className="prop-chip" data-tone={tone(l)}>{l}</span>)}</span>
     case 'number':
       return <span>{typeof v === 'number' ? v.toLocaleString() : String(v)}</span>
     case 'date': {
@@ -83,7 +92,7 @@ export function PropertyValue({ prop }: { prop: Pick<PageProperty, 'type' | 'val
   }
 }
 
-type Draft = { key: string; type: PropertyType; value: string | number | null; label: string | null }
+type Draft = { key: string; type: PropertyType; value: PropertyData; label: string | null }
 
 /** Typed key/value fields above the page body; editors add, change and remove them. */
 export function PageProperties({ page, canEdit, adding, onAddingDone }: { page: Page; canEdit: boolean; adding: boolean; onAddingDone: () => void }) {
@@ -199,7 +208,7 @@ function PropertyEditor({
   const [key, setKey] = useState(initial?.key ?? '')
   const [type, setType] = useState<PropertyType>(initial?.type ?? 'text')
   const [typeTouched, setTypeTouched] = useState(!!initial)
-  const [value, setValue] = useState<string | number | null>(initial?.value ?? null)
+  const [value, setValue] = useState<PropertyData>(initial?.value ?? null)
   const [label, setLabel] = useState<string | null>(initial?.label ?? null)
   const [busy, setBusy] = useState(false)
   const keyRef = useRef<HTMLInputElement>(null)
@@ -214,6 +223,10 @@ function PropertyEditor({
     if (t === 'user' || t === 'page' || type === 'user' || type === 'page') {
       setValue(null)
       setLabel(null)
+    } else if (t === 'multiselect') {
+      setValue(labelsOf(value))
+    } else if (Array.isArray(value)) {
+      setValue(value.join(', ') || null)
     } else if (value !== null && t !== 'number' && typeof value === 'number') {
       setValue(String(value))
     }
@@ -282,10 +295,10 @@ function ValueInput({
   onChange,
 }: {
   type: PropertyType
-  value: string | number | null
+  value: PropertyData
   label: string | null
   suggestions: string[]
-  onChange: (v: string | number | null, label?: string | null) => void
+  onChange: (v: PropertyData, label?: string | null) => void
 }) {
   const listId = useMemo(() => `prop-values-${Math.random().toString(36).slice(2)}`, [])
   const str = value === null ? '' : String(value)
@@ -310,6 +323,8 @@ function ValueInput({
           )}
         </>
       )
+    case 'multiselect':
+      return <LabelsInput value={value} suggestions={suggestions} onChange={onChange} />
     case 'user':
       return <Picker kind="user" value={str} label={label} onChange={onChange} />
     case 'page':
@@ -317,6 +332,59 @@ function ValueInput({
     default:
       return <textarea className="input" rows={2} aria-label={tr('Value')} maxLength={5000} value={str} onChange={(e) => onChange(e.target.value)} />
   }
+}
+
+/** The labels of a multi-select: Enter or a comma adds the typed one, a click one used before. */
+function LabelsInput({ value, suggestions, onChange }: { value: PropertyData; suggestions: string[]; onChange: (labels: string[]) => void }) {
+  const [labels, setLabels] = useState(() => labelsOf(value))
+  const [text, setText] = useState('')
+  const input = useRef<HTMLInputElement>(null)
+  // what is still being typed is saved as well
+  const change = (next: string[], typed: string) => {
+    setLabels(next)
+    setText(typed)
+    onChange(labelsOf([...next, typed]))
+  }
+  const add = (more: string) => change(labelsOf([...labels, ...labelsOf(more)]), '')
+  const has = (l: string) => labels.some((x) => x.toLowerCase() === l.toLowerCase())
+  const offered = suggestions.filter((s) => !has(s) && s.toLowerCase().includes(text.trim().toLowerCase())).slice(0, 12)
+  return (
+    <>
+      {/* one box: the labels, then the place to type the next one */}
+      <div className="prop-labels" onClick={(e) => e.target === e.currentTarget && input.current?.focus()}>
+        {labels.map((l) => (
+          <span key={l} className="prop-chip" data-tone={tone(l)}>
+            {l}
+            <button type="button" className="prop-chip-x" aria-label={tr('Remove {name}', { name: l })} onClick={() => { change(labels.filter((x) => x !== l), text); input.current?.focus() }}><X size={12} /></button>
+          </span>
+        ))}
+        <input
+          ref={input}
+          aria-label={tr('Value')}
+          placeholder={labels.length ? undefined : tr('Pick or type a value')}
+          maxLength={200}
+          value={text}
+          onChange={(e) => (e.target.value.includes(',') ? add(e.target.value) : change(labels, e.target.value))}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && text.trim()) {
+              e.preventDefault()
+              e.stopPropagation() // the next Enter saves
+              add(text)
+            } else if (e.key === 'Backspace' && !text && labels.length) {
+              change(labels.slice(0, -1), '')
+            }
+          }}
+        />
+      </div>
+      {offered.length > 0 && (
+        <div className="prop-chips" style={{ marginTop: 6 }}>
+          {offered.map((s) => (
+            <button key={s} type="button" className="prop-chip prop-chip-btn" data-tone={tone(s)} onClick={() => { add(s); input.current?.focus() }}>{s}</button>
+          ))}
+        </div>
+      )}
+    </>
+  )
 }
 
 /** Search people or pages; shows the pick with a way to clear it. */

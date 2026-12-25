@@ -1322,7 +1322,7 @@ fn notion_date(v: &str) -> Option<chrono::NaiveDate> {
 }
 
 /// The property type a database column's values fit: number, date, web address, select
-/// (a few short values that repeat) or text.
+/// (a few short values that repeat), multi-select (lists of them) or text.
 fn column_kind<'a>(values: impl Iterator<Item = &'a str>) -> &'static str {
     let values: Vec<&str> = values.filter(|v| !v.is_empty()).collect();
     if values.is_empty() {
@@ -1337,9 +1337,17 @@ fn column_kind<'a>(values: impl Iterator<Item = &'a str>) -> &'static str {
     if values.iter().all(|v| (v.starts_with("https://") || v.starts_with("http://")) && !v.contains(char::is_whitespace)) {
         return "url";
     }
-    let distinct: std::collections::HashSet<String> = values.iter().map(|v| v.to_lowercase()).collect();
-    if values.len() >= 2 && distinct.len() < values.len() && distinct.len() <= 20 && values.iter().all(|v| v.chars().count() <= 40 && !v.contains(',')) {
+    let are_labels = |values: &[&str], most: usize| {
+        let distinct: std::collections::HashSet<String> = values.iter().map(|v| v.to_lowercase()).collect();
+        values.len() >= 2 && distinct.len() < values.len() && distinct.len() <= most && values.iter().all(|v| v.chars().count() <= 40 && !v.contains(','))
+    };
+    if are_labels(&values, 20) {
         return "select";
+    }
+    // Notion writes the labels of a multi-select and the names of several people as `Ann, Ben`
+    let labels: Vec<&str> = values.iter().flat_map(|v| v.split(", ")).collect();
+    if are_labels(&labels, 50) && !values.iter().any(|v| notion_date(v).is_some()) {
+        return "multiselect";
     }
     "text"
 }
@@ -1627,7 +1635,11 @@ mod tests {
         assert_eq!(column_kind(["https://a.example", "http://b.example/x"].into_iter()), "url");
         assert_eq!(column_kind(["Active", "Paused", "Active"].into_iter()), "select");
         assert_eq!(column_kind(["Active", "Paused"].into_iter()), "text", "no value repeats");
-        assert_eq!(column_kind(["Ben, Bo", "Ann", "Ann"].into_iter()), "text", "multi-select lists stay text");
+        assert_eq!(column_kind(["Ben, Bo", "Ann", "Ann"].into_iter()), "multiselect");
+        assert_eq!(column_kind(["Ben, Bo", "Ann"].into_iter()), "text", "no label repeats");
+        let people: Vec<String> = (0..60).map(|i| format!("Person {}, Person {}", i % 30, (i + 1) % 30)).collect();
+        assert_eq!(column_kind(people.iter().map(String::as_str)), "multiselect", "a team has more names than a select has states");
+        assert_eq!(column_kind(["December 1, 2026", "open", "December 1, 2026"].into_iter()), "text", "a date is no list");
         assert_eq!(notion_date("December 1, 2026 → December 5, 2026"), chrono::NaiveDate::from_ymd_opt(2026, 12, 1));
         let keys = vec!["Status".to_string(), "Owner".to_string(), "Due date".to_string()];
         assert!(is_property_lines("Status: Active Owner: Ann Lee Due date: December 1, 2026", &keys));

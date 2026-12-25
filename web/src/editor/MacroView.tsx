@@ -164,8 +164,11 @@ function BoardTag({ text, color, dot }: { text: string; color?: string; dot?: bo
 
 const parts = (text: string) => text.split(/,\s+/).map((p) => p.trim()).filter(Boolean)
 
-/** Does this property hold lists of labels, like `Ann, Ben`? (There is no type for them.) */
+const isMultiSelect = (rows: ReportRow[], col: string) => rows.some((r) => find(r.values, col)?.type === 'multiselect')
+
+/** Does this property hold lists of labels: a multi-select, or text like `Ann, Ben`? */
 function isList(rows: ReportRow[], col: string) {
+  if (isMultiSelect(rows, col)) return true
   let several = false
   for (const r of rows) {
     const kind = find(r.values, col)?.type
@@ -190,6 +193,9 @@ function ReportValue({ row, col, list, short, colors }: { row: ReportRow; col: s
 }
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
+
+/** Property types whose value a board can set. */
+const canHoldLabel = (type?: string) => type === 'select' || type === 'multiselect' || type === 'text'
 
 /** How the parameters name the column of pages without a value. */
 const NO_VALUE = '@none'
@@ -254,14 +260,14 @@ function PropertiesBoard({ rows, group, first, hidden, hideEmpty, fields, colors
   const movable = (r: ReportRow) => {
     if (!r.canEdit) return false
     const kind = find(r.values, group)?.type
-    return kind === 'select' || kind === 'text' || (!kind && isIn(r, ''))
+    return canHoldLabel(kind) || (!kind && isIn(r, ''))
   }
   const move = async (id: string, from: string, to: string) => {
     const row = rows.find((r) => r.page.id === id)
     if (!row || !movable(row) || same(from, to)) return
     // in a list, only the label of the column the card comes from changes
     const value = list && to ? [...valuesOf(row, group, list).filter((v) => v && !same(v, from) && !same(v, to)), to].join(', ') : to || null
-    const type = rows.map((r) => find(r.values, group)?.type).find((t) => t === 'select' || t === 'text') ?? 'select'
+    const type = rows.map((r) => find(r.values, group)?.type).find(canHoldLabel) ?? 'select'
     try {
       const { properties } = await api.get<{ properties: PageProperty[] }>(`/pages/${id}/properties`)
       const next = properties.map((p) => ({ key: p.key, type: p.type, value: same(p.key, group) ? value : p.value }))
@@ -278,7 +284,7 @@ function PropertiesBoard({ rows, group, first, hidden, hideEmpty, fields, colors
     if (!title.trim() || !addUnder) return
     try {
       const { id } = await api.post<{ id: string }>('/pages', { spaceKey: addUnder.spaceKey, title: title.trim(), parentId: addUnder.id })
-      const type = rows.map((r) => find(r.values, group)?.type).find((t) => t === 'select' || t === 'text') ?? 'select'
+      const type = rows.map((r) => find(r.values, group)?.type).find(canHoldLabel) ?? 'select'
       await api.put(`/pages/${id}/properties`, { properties: [{ key: group, type, value: value || null }] })
       qc.invalidateQueries({ queryKey: ['tree'] })
     } catch (e) {
@@ -701,7 +707,7 @@ function ViewSettings({ view, source, known, rows, onChange, onSource, onRemove 
           })}
           <div className="view-menu-body">
             <div className="row" style={{ gap: 6 }}>
-              <select className="select" aria-label={tr('Property')} value={cond.key} onChange={(e) => setCond({ ...cond, key: e.target.value, op: isList(rows, e.target.value) ? '~' : '=' })}>
+              <select className="select" aria-label={tr('Property')} value={cond.key} onChange={(e) => setCond({ ...cond, key: e.target.value, op: isList(rows, e.target.value) && !isMultiSelect(rows, e.target.value) ? '~' : '=' })}>
                 <option value="">{tr('Property')}</option>
                 {options(cond.key)}
               </select>

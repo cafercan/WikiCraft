@@ -273,13 +273,15 @@ export interface Page {
   draft?: boolean
 }
 
-export type PropertyType = 'text' | 'number' | 'date' | 'user' | 'select' | 'url' | 'page'
+export type PropertyType = 'text' | 'number' | 'date' | 'user' | 'select' | 'multiselect' | 'url' | 'page'
+
+export type PropertyData = string | number | string[] | null
 
 export interface PageProperty {
   key: string
   type: PropertyType
-  /** text, select, url and date strings, numbers, user and page ids; null = empty */
-  value: string | number | null
+  /** text, select, url and date strings, numbers, user and page ids, the labels of a multi-select; null = empty */
+  value: PropertyData
   /** the person's name or the linked page's title (null when gone or not visible) */
   label: string | null
 }
