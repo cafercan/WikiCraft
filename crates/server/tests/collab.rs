@@ -155,6 +155,55 @@ async fn block_ids() {
     assert!(html.contains(&format!("<p id=\"block-{block}\">Last paragraph.</p>")), "{html}");
 }
 
+/// While a page is being opened its session has no connection yet: the cleanup of idle sessions
+/// must leave it alone, or this person and the next one to open the page edit separate copies.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_being_opened_is_not_idle() {
+    let app = common::spawn().await;
+    let owner = app.setup().await;
+    app.post(&owner, "/spaces", json!({"key": "OPEN", "name": "Open"})).await;
+    let (_, t) = app.post(&owner, "/me/tokens", json!({"name": "ws"})).await;
+    let token = t["token"].as_str().unwrap();
+    let (_, page) = app.post(&owner, "/pages", json!({"spaceKey": "OPEN", "title": "Notes", "markdown": "Start"})).await;
+    let id = page["id"].as_str().unwrap().to_string();
+    let uuid: uuid::Uuid = id.parse().unwrap();
+
+    // what the endpoint holds until the WebSocket is there
+    let opening = app.state.rooms.get_or_load(&app.state, uuid).await.unwrap();
+    wikicraft::collab::flush_all(&app.state).await;
+    let peer = Peer::connect(&app.base, &id, token).await;
+    assert!(std::sync::Arc::ptr_eq(&opening, &app.state.rooms.get(uuid).unwrap()), "one session per page");
+
+    // once everybody left it goes away
+    drop(opening);
+    drop(peer);
+    app.eventually(|| async { app.state.rooms.get(uuid).is_none().then_some(()) }).await;
+}
+
+/// The periodic flush may be storing the last edit at the moment its author leaves: the version
+/// made then must have that edit, not find the old content and conclude that nothing changed.
+#[tokio::test(flavor = "multi_thread")]
+async fn leaving_during_a_flush_still_creates_a_version() {
+    let app = common::spawn().await;
+    let owner = app.setup().await;
+    app.post(&owner, "/spaces", json!({"key": "LEAVE", "name": "Leave"})).await;
+    let (_, t) = app.post(&owner, "/me/tokens", json!({"name": "ws"})).await;
+    let token = t["token"].as_str().unwrap();
+    for i in 0..15 {
+        let (_, page) = app.post(&owner, "/pages", json!({"spaceKey": "LEAVE", "title": format!("Notes {i}"), "markdown": "Start"})).await;
+        let id = page["id"].as_str().unwrap().to_string();
+        let uuid: uuid::Uuid = id.parse().unwrap();
+        let mut peer = Peer::connect(&app.base, &id, token).await;
+        peer.append_paragraph("last edit").await;
+        app.eventually(|| async { app.state.rooms.get(uuid).unwrap().snapshot().to_json().to_string().contains("last edit").then_some(()) }).await;
+        drop(peer);
+        wikicraft::collab::flush_all(&app.state).await;
+        app.eventually(|| async { app.state.rooms.get(uuid).is_none().then_some(()) }).await;
+        let versions: i64 = sqlx::query_scalar("SELECT count(*) FROM page_versions WHERE page_id = $1").bind(uuid).fetch_one(&app.state.db).await.unwrap();
+        assert_eq!(versions, 2, "page {i}");
+    }
+}
+
 /// The editor keeps a paragraph below a table or a list at the end of a page. The server adds it
 /// when the page is opened: looking at a page must not create a version.
 #[tokio::test(flavor = "multi_thread")]

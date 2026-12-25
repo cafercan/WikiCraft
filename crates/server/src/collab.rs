@@ -405,8 +405,14 @@ impl Rooms {
         }
     }
 
-    fn remove_if_idle(&self, page_id: Uuid) {
-        self.map.remove_if(&page_id, |_, r| r.connections() == 0 && !r.dirty.load(Ordering::SeqCst) && !r.system_dirty.load(Ordering::SeqCst));
+    /// Drops the session if nobody uses it. While a page is being opened there's no connection yet,
+    /// but the request already holds the session: it's idle only when the last reference is ours.
+    fn remove_if_idle(&self, room: Arc<Room>) {
+        let page_id = room.page_id;
+        drop(room);
+        self.map.remove_if(&page_id, |_, r| {
+            Arc::strong_count(r) == 1 && r.connections() == 0 && !r.dirty.load(Ordering::SeqCst) && !r.system_dirty.load(Ordering::SeqCst)
+        });
     }
 
     pub fn all(&self) -> Vec<Arc<Room>> {
@@ -464,6 +470,9 @@ pub async fn persist(state: &AppState, room: &Room) -> anyhow::Result<()> {
 /// Like [`persist`], optionally without the automatic version (callers that create an explicit,
 /// labelled version right afterwards).
 pub async fn persist_with(state: &AppState, room: &Room, auto_version: bool) -> anyhow::Result<()> {
+    // one at a time: when the last editor leaves during a flush, the version has to wait for the
+    // content that flush is storing
+    let _save = room.save_lock.lock().await;
     let dirty = room.dirty.swap(false, Ordering::SeqCst);
     if room.closed.load(Ordering::SeqCst) {
         return Ok(());
@@ -471,7 +480,7 @@ pub async fn persist_with(state: &AppState, room: &Room, auto_version: bool) -> 
     let system = room.system_dirty.swap(false, Ordering::SeqCst);
     let editor = *room.last_editor.lock().expect("lock");
     if (dirty || system)
-        && let Err(e) = save(state, room, editor, dirty).await
+        && let Err(e) = save_locked(state, room, editor, dirty).await
     {
         room.system_dirty.fetch_or(system, Ordering::SeqCst); // retry next tick
         return Err(e);
@@ -497,6 +506,11 @@ pub async fn persist_with(state: &AppState, room: &Room, auto_version: bool) -> 
 /// notifies mentioned people.
 async fn save(state: &AppState, room: &Room, editor: Option<Uuid>, edited: bool) -> anyhow::Result<()> {
     let _save = room.save_lock.lock().await;
+    save_locked(state, room, editor, edited).await
+}
+
+/// [`save`] for callers that hold the room's `save_lock`.
+async fn save_locked(state: &AppState, room: &Room, editor: Option<Uuid>, edited: bool) -> anyhow::Result<()> {
     if room.closed.load(Ordering::SeqCst) {
         anyhow::bail!("room closed before save");
     }
@@ -570,7 +584,7 @@ pub async fn flush_all(state: &AppState) {
             tracing::error!(page = %room.page_id, "persisting collab state failed: {e:#}");
         }
         if room.connections() == 0 {
-            state.rooms.remove_if_idle(room.page_id);
+            state.rooms.remove_if_idle(room);
         }
     }
 }
@@ -764,6 +778,6 @@ async fn handle_socket(state: AppState, socket: WebSocket, room: Arc<Room>, user
         if let Err(e) = persist(&state, &room).await {
             tracing::error!(page = %room.page_id, "persist on close failed: {e:#}");
         }
-        state.rooms.remove_if_idle(room.page_id);
+        state.rooms.remove_if_idle(room);
     }
 }
