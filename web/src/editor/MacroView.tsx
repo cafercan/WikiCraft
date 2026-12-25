@@ -4,7 +4,7 @@
 
 import { t as tr } from '../i18n'
 import { useEffect, useRef, useState } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from 'react-router-dom'
 import { ArrowLeft, ArrowUpDown, CalendarRange, CheckSquare, ChevronRight, CircleDot, Clock, Columns3, Download, ExternalLink, Eye, EyeOff, FilePlus2, FileText, GripVertical, List, ListFilter, ListTree, Milestone, MoreHorizontal, Paperclip, Plus, Puzzle, Search, SlidersHorizontal, Table2, Tag, Trash2, X } from 'lucide-react'
 import TemplatePicker from '../components/TemplatePicker'
@@ -412,6 +412,8 @@ function PropertiesReport({ id, params, page, onParams }: { id?: string; params:
         `/reports/properties?${qs({ labels: spec.labels.join(','), spaces: spec.spaces.join(','), where: where || undefined, parent, max, sort: 'title' })}`,
       ),
     enabled,
+    // while another filter or view loads: settings changed meanwhile are saved with the known columns
+    placeholderData: keepPreviousData,
   })
   const headings = csv(view.headings)
   const columns = headings.length ? headings : (q.data?.columns ?? []).slice(0, 8)

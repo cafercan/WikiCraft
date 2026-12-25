@@ -2059,6 +2059,47 @@ test('a multi-select property takes several labels, and a board shows the page i
   await ctx.close()
 })
 
+test('a column added to a board while its pages load keeps the other columns', async ({ browser }) => {
+  const ctx = await browser.newContext({ storageState: ownerState })
+  const headers = { 'x-wikicraft': '1' }
+  const create = async (title: string, parentId?: string) => {
+    const r = await ctx.request.post('/api/pages', { headers, data: { spaceKey: 'PRODUCT', title, parentId, markdown: title } })
+    expect(r.status()).toBe(201)
+    return (await r.json()).id as string
+  }
+  const parent = await create('Slow board')
+  for (const [title, phase] of [['First step', 'Done'], ['Second step', 'Open']]) {
+    const id = await create(title, parent)
+    await ctx.request.put(`/api/pages/${id}/properties`, { headers, data: { properties: [{ key: 'Phase', type: 'select', value: phase }] } })
+  }
+  await ctx.request.put(`/api/pages/${parent}/content`, { headers, data: { content: { type: 'doc', content: [{ type: 'macro', attrs: { name: 'detailssummary', params: { parent: '@self' } } }] } } })
+
+  const page = await ctx.newPage()
+  await page.goto(`/pages/${parent}`)
+  const report = page.locator('[data-macro="detailssummary"]')
+  await expect(report.locator('tbody tr')).toHaveCount(2)
+  // a second view loads more pages: on a slow connection, the column is added before they are here
+  let answer = () => {}
+  const held = new Promise<void>((resolve) => { answer = resolve })
+  await page.route('**/api/reports/properties?*max=500*', async (route) => { await held; await route.continue() })
+  await report.getByRole('button', { name: 'Add a view' }).click()
+  await report.getByRole('group', { name: 'Add a view' }).getByRole('button', { name: 'Board' }).click()
+  await report.getByRole('button', { name: 'View settings' }).click()
+  const settings = report.getByRole('group', { name: 'View settings' })
+  await settings.getByRole('button', { name: 'Group' }).click()
+  await settings.getByLabel('Group by').selectOption('Phase')
+  await settings.getByLabel('Add a column').fill('Waiting')
+  await settings.getByLabel('Add a column').press('Enter')
+  answer()
+  await page.keyboard.press('Escape')
+  // Done stays when its last card moves away
+  await report.getByLabel('Move “First step” to').selectOption('Waiting')
+  await expect(report.getByRole('region', { name: 'Waiting' })).toContainText('First step')
+  await expect(report.getByRole('region')).toHaveCount(3)
+  await expect(report.getByRole('region', { name: 'Done' })).toBeVisible()
+  await ctx.close()
+})
+
 test('properties report: cards only move for people who may edit the page, and an imported query can be changed', async ({ browser }) => {
   const ctx = await browser.newContext({ storageState: ownerState, baseURL: test.info().project.use.baseURL })
   const headers = { 'X-Wikicraft': '1' }
