@@ -101,7 +101,40 @@ function pickFiles(accept: string): Promise<File[]> {
   })
 }
 
-export default function Editor({ pageId, user, editable, onPresence, onSynced, onCommentClick, onRequestComment, onStats, highlightBlocks }: Props) {
+/** The live document of a page and its connection. */
+interface Live {
+  ydoc: Y.Doc
+  provider: WebsocketProvider
+}
+
+/** Opens the connection in an effect, not while rendering: React may throw a render away before it
+ *  is on the page (Firefox does so on every page), and nobody would close that one's connection. */
+export default function Editor(props: Props) {
+  const { pageId } = props
+  const [live, setLive] = useState<Live | null>(null)
+  useEffect(() => {
+    const ydoc = new Y.Doc()
+    const proto = location.protocol === 'https:' ? 'wss' : 'ws'
+    const provider = new WebsocketProvider(`${proto}://${location.host}/api/pages/${pageId}`, 'collab', ydoc, { disableBc: true, maxBackoffTime: 5000 })
+    setLive({ ydoc, provider })
+    return () => {
+      setLive(null)
+      provider.destroy()
+      ydoc.destroy()
+    }
+  }, [pageId])
+  return live ? <LiveEditor {...props} {...live} /> : <Loading />
+}
+
+function Loading({ text = tr('Loading document…') }: { text?: string }) {
+  return (
+    <div className="row faint" style={{ padding: '12px 0' }}>
+      <div className="spinner" /> {text}
+    </div>
+  )
+}
+
+function LiveEditor({ pageId, user, editable, onPresence, onSynced, onCommentClick, onRequestComment, onStats, highlightBlocks, ydoc, provider }: Props & Live) {
   const navigate = useNavigate()
   const [synced, setSynced] = useState(false)
   const [status, setStatus] = useState<'connecting' | 'connected' | 'disconnected'>('connecting')
@@ -110,11 +143,6 @@ export default function Editor({ pageId, user, editable, onPresence, onSynced, o
     queryFn: () => api.get<Comment[]>(`/pages/${pageId}/comments`),
     enabled: !!onCommentClick,
   })
-  const ydoc = useMemo(() => new Y.Doc(), [pageId])
-  const provider = useMemo(() => {
-    const proto = location.protocol === 'https:' ? 'wss' : 'ws'
-    return new WebsocketProvider(`${proto}://${location.host}/api/pages/${pageId}`, 'collab', ydoc, { disableBc: true, maxBackoffTime: 5000 })
-  }, [pageId, ydoc])
   const me = useMemo(() => ({ name: user?.name ?? tr('Guest'), color: userColor(user?.id ?? 'guest') }), [user])
 
   const upload = async (editor: TEditor, files: File[], asImage: boolean) => {
@@ -242,20 +270,15 @@ export default function Editor({ pageId, user, editable, onPresence, onSynced, o
       onPresence?.(list)
     }
     aw.on('change', onAw)
+    // the connection was opened before this component: catch up with what it already told
+    onSync(provider.synced)
+    onAw()
     return () => {
       provider.off('sync', onSync)
       provider.off('status', onStatus)
       aw.off('change', onAw)
     }
   }, [provider, editor, onPresence, onSynced, onStats])
-
-  useEffect(
-    () => () => {
-      provider.destroy()
-      ydoc.destroy()
-    },
-    [provider, ydoc],
-  )
 
   // find (Ctrl+F) and replace (Ctrl+H) while the page or its editor has focus
   const [find, setFind] = useState<{ replace: boolean; initial: string } | null>(null)
@@ -384,11 +407,7 @@ export default function Editor({ pageId, user, editable, onPresence, onSynced, o
         </div>
       ))}
       {find && editor && <FindBar key={`${isEditable && find.replace}-${find.initial}`} editor={editor} withReplace={isEditable && find.replace} initial={find.initial} onClose={() => setFind(null)} />}
-      {!synced && (
-        <div className="row faint" style={{ padding: '12px 0' }}>
-          <div className="spinner" /> {status === 'disconnected' ? tr('Reconnecting…') : tr('Loading document…')}
-        </div>
-      )}
+      {!synced && <Loading text={status === 'disconnected' ? tr('Reconnecting…') : undefined} />}
       {editor && (
         <BubbleMenu editor={editor} className="floating-menu" shouldShow={({ editor, state }) => !state.selection.empty && !findKey.getState(state)?.query && (editor.isEditable || !!onRequestComment) && !editor.isActive('image') && !(state.selection instanceof CellSelection) && !(state.selection instanceof NodeSelection && state.selection.node.isBlock && state.selection.node.isAtom)}>
           <div className="bubble">
