@@ -186,6 +186,7 @@ components:
       - date
       - user
       - select
+      - multiselect
       - url
       - page
     PageProperty:
@@ -195,7 +196,8 @@ components:
         type:
           $ref: '#/components/schemas/PropertyType'
         value:
-          description: string, number or null (user and page properties hold ids)
+          description: string, number, list of strings (the labels of a multiselect) or null (user and page properties hold
+            ids)
         label:
           type:
           - string
@@ -3746,8 +3748,8 @@ paths:
     put:
       tags:
       - Pages
-      summary: 'Replace the page properties. Values: text, select and url strings, numbers, YYYY-MM-DD dates, user ids, page
-        ids; null = empty'
+      summary: 'Replace the page properties. Values: text, select and url strings, lists of labels for multiselect, numbers,
+        YYYY-MM-DD dates, user ids, page ids; null = empty'
       operationId: put_pages_id_properties
       parameters:
       - name: id
