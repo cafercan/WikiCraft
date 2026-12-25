@@ -189,6 +189,65 @@ async fn opening_a_page_that_ends_with_a_table_is_not_an_edit() {
     }
 }
 
+/// A tab whose connection dropped sends everything it knows when it's back, including what was
+/// ever deleted from the page. That's an edit only if the server didn't have it yet.
+#[tokio::test(flavor = "multi_thread")]
+async fn reconnecting_is_not_an_edit() {
+    let app = common::spawn().await;
+    let owner = app.setup().await;
+    app.post(&owner, "/spaces", json!({"key": "BACK", "name": "Back"})).await;
+    let (_, t) = app.post(&owner, "/me/tokens", json!({"name": "ws"})).await;
+    let token = t["token"].as_str().unwrap();
+    let (_, page) = app.post(&owner, "/pages", json!({"spaceKey": "BACK", "title": "Notes", "markdown": "First\n\nSecond\n\nThird"})).await;
+    let id = page["id"].as_str().unwrap().to_string();
+    let state = || async {
+        sqlx::query_as::<_, (i64, bool, String)>(
+            "SELECT (SELECT count(*) FROM page_versions WHERE page_id = p.id), updated_at > '2020-01-02', text_content FROM pages p WHERE id = $1::uuid",
+        )
+        .bind(&id)
+        .fetch_one(&app.state.db)
+        .await
+        .unwrap()
+    };
+    let backdate = || sqlx::query("UPDATE pages SET updated_at = '2020-01-01T00:00:00Z' WHERE id = $1::uuid").bind(&id).execute(&app.state.db);
+
+    // deleting something is an edit
+    backdate().await.unwrap();
+    let mut peer = Peer::connect(&app.base, &id, token).await;
+    peer.delete_last_block().await;
+    peer.sync().await;
+    let doc = peer.doc.clone();
+    drop(peer);
+    let text = app
+        .eventually(|| async {
+            let (versions, updated, text) = state().await;
+            (versions == 2 && updated).then_some(text)
+        })
+        .await;
+    assert!(text.contains("Second") && !text.contains("Third"), "{text}");
+
+    // coming back with the same document isn't
+    backdate().await.unwrap();
+    let mut peer = Peer::reconnect(&app.base, &id, token, doc.clone()).await;
+    peer.sync().await;
+    wikicraft::collab::flush_all(&app.state).await;
+    drop(peer);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let (versions, updated, _) = state().await;
+    assert_eq!((versions, updated), (2, false), "nothing changed");
+
+    // unless something was deleted in the meantime
+    let mut offline = Peer { ws: Peer::connect(&app.base, &id, token).await.ws, doc };
+    offline.delete_last_block().await;
+    offline.sync().await;
+    drop(offline);
+    app.eventually(|| async {
+        let (versions, updated, text) = state().await;
+        (versions == 3 && updated && !text.contains("Second")).then_some(())
+    })
+    .await;
+}
+
 /// An imported author (placeholder) merged into the real person: authorship, likes,
 /// permissions, mentions (stored and in an open editing session) and the Confluence account
 /// mapping move over; the placeholder disappears.

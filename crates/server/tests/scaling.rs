@@ -97,6 +97,9 @@ async fn live_editing_across_two_replicas() {
     b.wait_for_text("typed on replica one").await;
     b.append_paragraph("typed on replica two").await;
     a.wait_for_text("typed on replica two").await;
+    // deleting adds nothing to the document, but the others have to see it
+    a.delete_last_block().await;
+    b.wait_for_removal("typed on replica two").await;
     // REST edits on one replica reach editors on the other
     let token2 = token.clone();
     let r = reqwest::Client::new()

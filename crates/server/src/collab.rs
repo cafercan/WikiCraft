@@ -218,11 +218,7 @@ impl Room {
 
     fn apply_document_update(&self, update: &[u8]) -> bool {
         match Update::decode_v1(update) {
-            Ok(u) => self.with_doc(|d| {
-                let before = d.transact().state_vector();
-                let ok = d.transact_mut().apply_update(u).is_ok();
-                ok && d.transact().state_vector() != before
-            }),
+            Ok(u) => self.with_doc(|d| apply_changes(d, u)),
             Err(_) => false,
         }
     }
@@ -280,9 +276,7 @@ impl Room {
         let u = Update::decode_v1(stored).ok()?;
         self.with_doc(|d| {
             let before = d.transact().state_vector();
-            d.transact_mut().apply_update(u).ok()?;
-            let changed = d.transact().state_vector() != before;
-            changed.then(|| d.transact().encode_state_as_update_v1(&before))
+            apply_changes(d, u).then(|| d.transact().encode_state_as_update_v1(&before))
         })
     }
 
@@ -451,6 +445,14 @@ async fn assign_block_ids(state: &AppState, page_id: Uuid, doc: &yrs::Doc) -> Ap
         .await?;
     tx.commit().await?;
     Ok(Some(update))
+}
+
+/// Applies an update; returns whether it changed the document. Deletions add nothing to the state
+/// vector, and clients repeat all of them when they sync, so only those that were new here count.
+fn apply_changes(doc: &yrs::Doc, update: Update) -> bool {
+    let mut txn = doc.transact_mut();
+    let before = txn.state_vector();
+    txn.apply_update(update).is_ok() && (!txn.delete_set().is_empty() || txn.state_vector() != before)
 }
 
 /// Persists a room's state to the database; derives ProseMirror JSON and plain text.
@@ -701,17 +703,9 @@ async fn handle_socket(state: AppState, socket: WebSocket, room: Arc<Room>, user
                 if !can_edit {
                     continue; // read-only connection
                 }
-                // only real changes count: sync step 2 of a fresh client or re-sent updates are no-ops
-                let changed = match Update::decode_v1(&update) {
-                    Ok(u) => room.with_doc(|d| {
-                        let has_deletes = !u.delete_set().is_empty();
-                        let before = d.transact().state_vector();
-                        let ok = d.transact_mut().apply_update(u).is_ok();
-                        ok && (has_deletes || d.transact().state_vector() != before)
-                    }),
-                    Err(_) => false,
-                };
-                if changed {
+                // only real changes count: sync step 2 of a fresh or returning client and re-sent
+                // updates are no-ops
+                if room.apply_document_update(&update) {
                     room.mark_edited(user_id);
                     room.publish(crate::cluster::KIND_DOC, &update);
                     let msg = Message::Sync(SyncMessage::Update(update)).encode_v1();
