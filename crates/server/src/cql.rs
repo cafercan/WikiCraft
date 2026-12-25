@@ -899,9 +899,12 @@ impl<'a> Sql<'a> {
                     }
                     _ => {
                         let vs: Vec<String> = values.iter().map(|v| text(v, ctx, at).map(|s| s.to_lowercase())).collect::<Result<_, _>>()?;
-                        self.push("lower(pp.text_value) = ANY(");
+                        self.push("(lower(pp.text_value) = ANY(");
+                        self.bind(vs.clone());
+                        // one of a multi-select's labels (they have no commas)
+                        self.push(") OR (pp.kind = 'multiselect' AND string_to_array(lower(pp.text_value), ', ') && ");
                         self.bind(vs);
-                        self.push(")");
+                        self.push("))");
                     }
                 }
                 self.push(")");

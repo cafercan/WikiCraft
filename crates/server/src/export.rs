@@ -600,7 +600,7 @@ fn markdown_page(pg: &Page, doc: &Node) -> String {
             .iter()
             .map(|pr| {
                 let v = match (pr.kind.as_str(), &pr.value) {
-                    ("number", Some(n)) => n.clone(),
+                    ("number" | "multiselect", Some(v)) => v.clone(),
                     _ => Value::String(pr.display()),
                 };
                 format!("{}: {v}", Value::String(pr.key.clone()))
@@ -705,6 +705,10 @@ async fn restore_properties(state: &AppState, ws: Uuid, page: Uuid, props: &[Bac
             "page" => match id_of(&pr.value).and_then(|id| page_ids.get(&id)) {
                 Some(new) => ("page".into(), Some(Value::String(new.to_string())), String::new()),
                 None => as_text(&pr.text),
+            },
+            "multiselect" => match pr.value.as_ref().and_then(crate::routes::properties::label_list) {
+                Some((labels, text)) if !labels.is_empty() => ("multiselect".into(), Some(json!(labels)), text),
+                _ => ("multiselect".into(), None, String::new()),
             },
             k if crate::routes::properties::KINDS.contains(&k) => {
                 let text = match &pr.value {

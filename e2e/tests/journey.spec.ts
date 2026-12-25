@@ -2004,6 +2004,61 @@ test('page properties: typed values in a panel, and a properties report that fil
   await ctx.close()
 })
 
+test('a multi-select property takes several labels, and a board shows the page in the column of each', async ({ browser }) => {
+  const ctx = await browser.newContext({ storageState: ownerState })
+  const headers = { 'x-wikicraft': '1' }
+  const create = async (title: string, parentId?: string) => {
+    const r = await ctx.request.post('/api/pages', { headers, data: { spaceKey: 'PRODUCT', title, parentId, markdown: title } })
+    expect(r.status()).toBe(201)
+    return (await r.json()).id as string
+  }
+  const board = await create('Who does what')
+  const review = await create('Design review', board)
+  const kickoff = await create('Kickoff', board)
+  await ctx.request.put(`/api/pages/${review}/properties`, { headers, data: { properties: [{ key: 'Crew', type: 'multiselect', value: ['Ann', 'Ben'] }] } })
+  await ctx.request.put(`/api/pages/${board}/content`, { headers, data: { content: { type: 'doc', content: [{ type: 'macro', attrs: { name: 'detailssummary', params: { parent: '@self', group: 'Crew' } } }] } } })
+
+  const page = await ctx.newPage()
+  await page.goto(`/pages/${kickoff}`)
+  await page.getByRole('button', { name: 'More' }).click()
+  await page.getByText('Add property').click()
+  await page.getByLabel('Property name').fill('Crew')
+  await expect(page.getByLabel('Property type')).toHaveValue('multiselect')
+  const props = page.getByRole('table', { name: 'Page properties' })
+  const value = props.getByLabel('Value')
+  await value.fill('Cyd')
+  await value.press('Enter')
+  await value.pressSequentially('Ben,')
+  // one used before, picked with a part of it typed
+  await value.fill('an')
+  await props.getByRole('button', { name: 'Ann', exact: true }).click()
+  await expect(value).toHaveValue('')
+  await expect(value).toBeFocused()
+  // the labels are in the box with the input, those to pick from are below it
+  const box = props.locator('.prop-labels')
+  await expect(box.getByLabel('Value')).toBeVisible()
+  await expect(box.locator('.prop-chip')).toHaveText(['Cyd', 'Ben', 'Ann'])
+  await props.getByRole('button', { name: 'Remove Ann' }).click()
+  // a label still in the input is saved too
+  await value.fill('Dee')
+  await props.getByRole('button', { name: 'Save' }).click()
+  await expect(value).toHaveCount(0)
+  await expect(props.locator('.prop-chip')).toHaveText(['Cyd', 'Ben', 'Dee'])
+  const crew = async () => (await (await ctx.request.get(`/api/pages/${kickoff}/properties`)).json()).properties[0]
+  expect(await crew()).toMatchObject({ type: 'multiselect', value: ['Cyd', 'Ben', 'Dee'] })
+
+  await page.goto(`/pages/${board}`)
+  const column = (name: string) => page.getByRole('region', { name, exact: true })
+  await expect(column('Ben')).toContainText('Kickoff', { timeout: 20_000 })
+  await expect(column('Ben')).toContainText('Design review')
+  await expect(column('Cyd')).toContainText('Kickoff')
+  // moving a card changes the label of that column only
+  await column('Cyd').getByLabel('Move “Kickoff” to').selectOption('Ann')
+  await expect(column('Ann')).toContainText('Kickoff')
+  await expect.poll(crew).toMatchObject({ type: 'multiselect', value: ['Ben', 'Dee', 'Ann'] })
+  await ctx.close()
+})
+
 test('properties report: cards only move for people who may edit the page, and an imported query can be changed', async ({ browser }) => {
   const ctx = await browser.newContext({ storageState: ownerState, baseURL: test.info().project.use.baseURL })
   const headers = { 'X-Wikicraft': '1' }

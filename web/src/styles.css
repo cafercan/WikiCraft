@@ -1052,6 +1052,13 @@ button.page-prop-key-btn:hover, button.page-prop-key-btn:focus-visible { backgro
 .prop-chip[data-tone="warning"] { background: var(--c-warning-bg); color: var(--c-warning); }
 .prop-chip[data-tone="error"] { background: var(--c-error-bg); color: var(--c-error); }
 .prop-chip-btn { cursor: pointer; font: inherit; font-size: 12.5px; }
+.prop-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.prop-labels { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: 34px; padding: 4px 10px; border-radius: 6px; border: 1px solid var(--border-strong); background: var(--bg); cursor: text; }
+.prop-labels:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.prop-labels .prop-chip { max-width: 100%; overflow-wrap: anywhere; cursor: default; }
+.prop-labels input { flex: 1 1 120px; min-width: 0; padding: 0; border: 0; background: none; outline: none; }
+.prop-chip-x { display: inline-flex; margin: 0 -4px 0 4px; padding: 2px; border: 0; border-radius: 999px; background: none; color: inherit; cursor: pointer; vertical-align: -2px; }
+.prop-chip-x:hover { background: color-mix(in srgb, currentColor 15%, transparent); }
 .prop-chip-btn[aria-pressed="true"] { border-color: currentColor; }
 .page-prop-editor { grid-column: 1 / -1; border: 1px solid var(--border); border-radius: var(--radius); padding: 10px; margin: 4px 0; background: var(--bg-soft); }
 @media (max-width: 600px) {
