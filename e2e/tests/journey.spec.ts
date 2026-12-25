@@ -1195,6 +1195,37 @@ test('Chromium and Firefox edit one paragraph at once, and offline edits merge',
   await ownerCtx.close()
 })
 
+test('Firefox closes the live connection of a page when another one is opened', async ({ browser }) => {
+  const ctx = await browser.newContext({ storageState: ownerState })
+  const headers = { 'x-wikicraft': '1' }
+  const ids: string[] = []
+  for (const title of ['Morning notes', 'Evening notes']) {
+    const created = await ctx.request.post('/api/pages', { headers, data: { spaceKey: 'PRODUCT', title, markdown: `${title} text` } })
+    expect(created.status()).toBe(201)
+    ids.push((await created.json()).id)
+  }
+  const ff = await firefox.launch()
+  const fiona = await login(ff, FIONA)
+  const open = new Set<string>()
+  let n = 0
+  fiona.on('websocket', (ws) => {
+    const page = /\/pages\/([^/]+)\/collab$/.exec(new URL(ws.url()).pathname)?.[1]
+    if (!page) return
+    const name = `${page} ${++n}`
+    open.add(name)
+    ws.on('close', () => open.delete(name))
+  })
+  const connected = () => [...open].map((name) => name.split(' ')[0])
+  await fiona.goto(`/pages/${ids[0]}`)
+  await expect(fiona.locator('.ProseMirror')).toContainText('Morning notes text', { timeout: 20_000 })
+  await expect.poll(connected).toEqual([ids[0]])
+  await fiona.locator('.tree-row', { hasText: 'Evening notes' }).click()
+  await expect(fiona.locator('.ProseMirror')).toContainText('Evening notes text')
+  await expect.poll(connected).toEqual([ids[1]])
+  await ff.close()
+  await ctx.close()
+})
+
 test('comments and search', async ({ browser }) => {
   const ctx = await browser.newContext({ storageState: ownerState })
   const page = await ctx.newPage()
