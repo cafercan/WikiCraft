@@ -6139,7 +6139,7 @@ paths:
         schema: *id005
       responses:
         '200':
-          description: OK
+          description: "columns, and rows with the page, its properties as text, its typed values, and canEdit: whether the caller may edit the page"
         4XX:
           description: Error
           content:

@@ -3,6 +3,8 @@
 
 mod common;
 
+use std::io::Read;
+
 use serde_json::{Value, json};
 
 fn props_doc(owner: &str, status: &str) -> Value {
@@ -141,7 +143,7 @@ async fn typed_page_properties_panel_search_and_reports() {
     let app = common::spawn().await;
     let owner = app.setup().await;
     let (member, member_id) = app.user(&owner, "rita@acme.test", "member").await;
-    let (guest, _) = app.user(&owner, "gus@acme.test", "guest").await;
+    let (guest, guest_id) = app.user(&owner, "gus@acme.test", "guest").await;
     app.post(&owner, "/spaces", json!({"key": "PRJ", "name": "Projects"})).await;
     let mut ids = std::collections::HashMap::new();
     for title in ["Apollo", "Borealis", "Secret", "Plain"] {
@@ -271,6 +273,61 @@ async fn typed_page_properties_panel_search_and_reports() {
     let (_, r) = app.get(&member, &format!("/reports/properties?parent={home}")).await;
     let below: Vec<&str> = r["rows"].as_array().unwrap().iter().map(|x| x["page"]["title"].as_str().unwrap()).collect();
     assert_eq!(below, ["Cygnus"]);
+
+    // a restricted page below it is left out for people who can't see it, and rows say who may
+    // edit their page: not people whom an edit restriction leaves out, or with a lower role
+    let mut below_home = Vec::new();
+    for (title, effort) in [("Draco", 10), ("Eridanus", 9)] {
+        let (_, pg) = app.post(&owner, "/pages", json!({"spaceKey": "PRJ", "title": title, "parentId": home})).await;
+        let id = pg["id"].as_str().unwrap().to_string();
+        app.put(&owner, &format!("/pages/{id}/properties"), json!({"properties": [{"key": "Effort", "type": "number", "value": effort}]})).await;
+        below_home.push(id);
+    }
+    let only_owner = |kind: &str| json!({"restrictions": [{"kind": kind, "subjectType": "user", "subjectId": owner_id}]});
+    app.put(&owner, &format!("/pages/{}/restrictions", below_home[0]), only_owner("view")).await;
+    app.put(&owner, &format!("/pages/{}/restrictions", below_home[1]), only_owner("edit")).await;
+    let rows_for = |c: &reqwest::Client| {
+        let (c, app, url) = (c.clone(), &app, format!("/reports/properties?sort=title&parent={home}"));
+        async move {
+            let (st, r) = app.get(&c, &url).await;
+            assert_eq!(st, 200, "{r}");
+            r["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|x| (x["page"]["title"].as_str().unwrap().to_string(), x["canEdit"].as_bool().unwrap()))
+                .collect::<Vec<_>>()
+        }
+    };
+    let row = |title: &str, edit: bool| (title.to_string(), edit);
+    assert_eq!(rows_for(&owner).await, [row("Cygnus", true), row("Draco", true), row("Eridanus", true)]);
+    assert_eq!(rows_for(&member).await, [row("Cygnus", true), row("Eridanus", false)]);
+    app.put(&owner, "/spaces/PRJ/permissions", json!({"grants": [{"subjectType": "user", "subjectId": guest_id, "role": "commenter"}]})).await;
+    assert_eq!(rows_for(&guest).await, [row("Cygnus", false), row("Eridanus", false)]);
+    // nothing below a page the reader can't see
+    app.put(&owner, &format!("/pages/{home}/restrictions"), only_owner("view")).await;
+    assert_eq!(rows_for(&member).await, []);
+    app.put(&owner, &format!("/pages/{home}/restrictions"), json!({"restrictions": []})).await;
+
+    // an export has the first view's order: numbers by their value, pages without one last
+    let report = |params: Value| json!({"content": {"type": "doc", "content": [{"type": "macro", "attrs": {"name": "detailssummary", "params": params}}]}});
+    let order = |xml: &str| {
+        let mut found: Vec<(usize, &str)> = ["Cygnus", "Draco", "Eridanus"].into_iter().filter_map(|t| xml.find(&format!(">{t}<")).map(|at| (at, t))).collect();
+        found.sort();
+        found.into_iter().map(|(_, t)| t).collect::<Vec<_>>()
+    };
+    for (params, expected) in [
+        (json!({"parent": "@self", "sortBy": "effort"}), ["Eridanus", "Draco", "Cygnus"]),
+        (json!({"parent": "@self", "sortBy": "Effort", "reverseSort": "true"}), ["Draco", "Eridanus", "Cygnus"]),
+        (json!({"parent": "@self"}), ["Cygnus", "Draco", "Eridanus"]),
+    ] {
+        let (st, r) = app.put(&owner, &format!("/pages/{home}/content"), report(params)).await;
+        assert_eq!(st, 200, "{r}");
+        let docx = owner.get(app.url(&format!("/pages/{home}/export?format=docx"))).send().await.unwrap().bytes().await.unwrap();
+        let mut xml = String::new();
+        zip::ZipArchive::new(std::io::Cursor::new(docx.to_vec())).unwrap().by_name("word/document.xml").unwrap().read_to_string(&mut xml).unwrap();
+        assert_eq!(order(&xml), expected);
+    }
 
     // with a label, the Confluence-style report keeps working alongside typed properties
     app.put(&owner, &format!("/pages/{}/labels", ids["Borealis"]), json!({"labels": ["project"]})).await;

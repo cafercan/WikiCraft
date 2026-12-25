@@ -153,12 +153,12 @@ sort order, and whether it lists the whole space, only the pages directly below 
 pages with certain labels.
 
 As a **board**, the report has a column for each value of a property, such as *Status*. Drag a
-card to another column, or use its **…** menu, to give the page that value; this needs permission
-to edit that page. A text property that holds several values (`Ann, Ben`) puts the page in the
+card to another column, or use its **…** menu, to give the page that value; this is only offered
+for pages you may edit. A text property that holds several values (`Ann, Ben`) puts the page in the
 column of each. Columns can be moved, hidden and coloured, and *New page* in a column adds a page
 with that value when the board shows the pages below this one. The **+** next to the name adds
 another view of the same pages, a table or a board, as a tab. Which tab is open is remembered for
-each reader; exports contain the first one as a table.
+each reader; exports contain the first one as a table, in its sort order.
 
 Confluence-style properties tables (a two-column table with the names in
 header cells) count as properties too. Markdown files with front matter (`status: draft`,

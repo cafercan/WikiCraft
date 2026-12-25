@@ -250,13 +250,55 @@ async fn property_rows(state: &AppState, p: &Principal, q: &ReportQuery) -> ApiR
     Ok(out)
 }
 
+/// Rows in the order of a property, as the report has them on the page: numbers by their value,
+/// also inside a text (`Sprint 2`, `Sprint 10`), and pages without the property last.
+fn sort_rows(rows: &mut [PropertyRow], by: &str, reverse: bool) {
+    if by.is_empty() {
+        return;
+    }
+    let value = |(_, props, _): &PropertyRow| props.iter().find(|(k, _)| k.eq_ignore_ascii_case(by)).map(|(_, v)| v.trim().to_string()).unwrap_or_default();
+    rows.sort_by(|a, b| {
+        let (x, y) = (value(a), value(b));
+        if x.is_empty() || y.is_empty() {
+            return x.is_empty().cmp(&y.is_empty());
+        }
+        let order = match (x.parse::<f64>(), y.parse::<f64>()) {
+            (Ok(x), Ok(y)) => x.total_cmp(&y),
+            _ => natural_key(&x).cmp(&natural_key(&y)),
+        };
+        if reverse { order.reverse() } else { order }
+    });
+}
+
+/// A text as pairs of the letters up to a number and that number.
+fn natural_key(s: &str) -> Vec<(String, u64)> {
+    let mut key = vec![(String::new(), 0u64)];
+    let mut in_number = false;
+    for c in s.to_lowercase().chars() {
+        let digit = c.to_digit(10);
+        if in_number && digit.is_none() {
+            key.push((String::new(), 0));
+        }
+        in_number = digit.is_some();
+        if let Some((text, number)) = key.last_mut() {
+            match digit {
+                Some(d) => *number = number.saturating_mul(10).saturating_add(d.into()),
+                None => text.push(c),
+            }
+        }
+    }
+    key
+}
+
 /// `GET /api/reports/properties?labels=&spaces=&where=&parent=&max=` (detailssummary / content-report-table)
 pub async fn properties_report(State(state): State<AppState>, MaybeUser(user): MaybeUser, Query(q): Query<ReportQuery>) -> ApiResult<Json<Value>> {
     let p = Principal::load(&state, user).await?;
     let mut columns: Vec<String> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
     let mut out = Vec::new();
-    for (r, props, typed) in property_rows(&state, &p, &q).await? {
+    let rows = property_rows(&state, &p, &q).await?;
+    let editable = crate::authz::editable_among(&state, &p, &rows.iter().map(|(r, ..)| (r.id, r.space_id)).collect::<Vec<_>>()).await?;
+    for (r, props, typed) in rows {
         for (k, _) in &props {
             if seen.insert(k.to_lowercase()) {
                 columns.push(k.clone());
@@ -264,7 +306,7 @@ pub async fn properties_report(State(state): State<AppState>, MaybeUser(user): M
         }
         let map: serde_json::Map<String, Value> = props.into_iter().map(|(k, v)| (k, Value::String(v))).collect();
         let values: serde_json::Map<String, Value> = typed.into_iter().map(|t| (t.key.clone(), json!(t))).collect();
-        out.push(json!({ "page": r, "properties": map, "values": values }));
+        out.push(json!({ "canEdit": editable.contains(&r.id), "page": r, "properties": map, "values": values }));
     }
     Ok(Json(json!({ "columns": columns, "rows": out })))
 }
@@ -602,7 +644,8 @@ pub async fn snapshot(
                 labels: Some(labels.join(",")),
                 spaces: Some(spaces.join(",")),
                 sort: Some("title".into()),
-                max: Some(num(&["pageSize", "max", "maxResults"], 100)),
+                // as many as on the page: a board and a report with several views show more
+                max: Some(num(&["pageSize", "max", "maxResults"], if get("group").or(get("views")).is_some() { 500 } else { 100 })),
                 filter,
                 parent,
                 ..Default::default()
@@ -617,6 +660,7 @@ pub async fn snapshot(
                 }
                 table.push((r, props, typed));
             }
+            sort_rows(&mut table, get("sortBy").unwrap_or_default().trim(), get("reverseSort").as_deref() == Some("true"));
             let headings = list(&get("headings"));
             let columns: Vec<String> = if headings.is_empty() { columns.into_iter().take(8).collect() } else { headings };
             Snapshot {

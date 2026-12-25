@@ -546,6 +546,37 @@ pub async fn visible_page_ids(state: &AppState, p: &Principal, space_id: Uuid, r
     Ok(pages.iter().filter(|(id, _)| visible(*id, &parent, &denied_here, &mut memo, 0)).map(|(id, _)| *id).collect())
 }
 
+/// Which of `pages` (page, space) `p` may edit, as in [`page_access`]. For pages that `p` can see
+/// and that aren't archived: neither is checked here.
+pub async fn editable_among(state: &AppState, p: &Principal, pages: &[(Uuid, Uuid)]) -> ApiResult<HashSet<Uuid>> {
+    if p.user.is_none() {
+        return Ok(HashSet::new());
+    }
+    let mut roles: HashMap<Uuid, Role> = HashMap::new();
+    for (_, space) in pages {
+        if !roles.contains_key(space) {
+            roles.insert(*space, space_role(state, p, &load_space_access(state, *space).await?).await?);
+        }
+    }
+    let ids: Vec<Uuid> = pages.iter().map(|(id, _)| *id).collect();
+    let restrictions =
+        sqlx::query_as::<_, RestrictionRow>("SELECT page_id, kind, subject_type, subject_id FROM page_restrictions WHERE page_id = ANY($1) AND kind = 'edit'")
+            .bind(&ids)
+            .fetch_all(&state.db)
+            .await?;
+    // page → is `p` one of the people its edit restriction names?
+    let mut restricted: HashMap<Uuid, bool> = HashMap::new();
+    for r in &restrictions {
+        *restricted.entry(r.page_id).or_default() |= p.matches(&r.subject_type, r.subject_id);
+    }
+    let editable = |id: &Uuid, space: &Uuid| match roles.get(space) {
+        Some(Role::Admin) => true,
+        Some(role) => *role >= Role::Editor && restricted.get(id).copied().unwrap_or(true),
+        None => false,
+    };
+    Ok(pages.iter().filter(|(id, space)| editable(id, space)).map(|(id, _)| *id).collect())
+}
+
 /// Whether the page or a page above it is an unpublished draft (only its creator sees it, so
 /// nobody else is notified about it and webhooks stay quiet).
 pub async fn in_draft(state: &AppState, page_id: Uuid) -> bool {

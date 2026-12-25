@@ -128,6 +128,8 @@ interface ReportRow {
   page: ReportPage
   properties: Record<string, string>
   values?: Record<string, PageProperty>
+  /** the reader may edit the page */
+  canEdit?: boolean
 }
 
 /** A property by its name, in any case. */
@@ -135,14 +137,22 @@ const find = <T,>(m: Record<string, T> | undefined, col: string): T | undefined 
 
 const BOARD_COLORS = ['gray', 'brown', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink', 'red']
 
+const COLOR_NAMES: Record<string, string> = { gray: tr('Grey'), brown: tr('Brown'), orange: tr('Orange'), yellow: tr('Yellow'), green: tr('Green'), blue: tr('Blue'), purple: tr('Purple'), pink: tr('Pink'), red: tr('Red') }
+
+/** Common states and the colour people expect, in the languages of the interface. */
+const STATE_COLORS: [string, RegExp][] = [
+  ['green', /^(done|completed?|closed|approved|finished|resolved|low|erledigt|fertig|abgeschlossen|geschlossen|genehmigt|gelöst|niedrig|terminée?|finie?|fermée?|approuvée?|résolue?|faible|bas(se)?)$/],
+  ['blue', /^(in progress|doing|active|started|in review|in arbeit|in bearbeitung|aktiv|begonnen|in prüfung|en cours|actif|commencée?|en révision)$/],
+  ['gray', /^(to[ -]?do|open|not started|backlog|new|planned|zu erledigen|offen|nicht begonnen|neu|geplant|à faire|ouverte?|non commencée?|nouveau|nouvelle|prévue?|planifiée?)$/],
+  ['yellow', /^(medium|waiting|on hold|paused|mittel|wartet|wartend|pausiert|moyen(ne)?|en attente|en pause)$/],
+  ['red', /^(blocked|overdue|failed|rejected|critical|high|blockiert|überfällig|fehlgeschlagen|abgelehnt|kritisch|hoch|bloquée?|en retard|échouée?|rejetée?|refusée?|critique|haute?|élevée?)$/],
+]
+
 /** Same value, same colour; common states get the colour people expect. */
 function boardColor(v: string) {
   const s = v.toLowerCase().replace(/[^\p{L}\p{N} -]/gu, '').trim()
-  if (/^(done|completed?|closed|approved|finished|resolved|low)$/.test(s)) return 'green'
-  if (/^(in progress|doing|active|started|in review)$/.test(s)) return 'blue'
-  if (/^(to[ -]?do|open|not started|backlog|new|planned)$/.test(s)) return 'gray'
-  if (/^(medium|waiting|on hold|paused)$/.test(s)) return 'yellow'
-  if (/^(blocked|overdue|failed|rejected|critical|high)$/.test(s)) return 'red'
+  const state = STATE_COLORS.find(([, words]) => words.test(s))
+  if (state) return state[0]
   let h = 0
   for (const c of s) h = (h * 31 + c.charCodeAt(0)) >>> 0
   return BOARD_COLORS[1 + (h % (BOARD_COLORS.length - 1))]
@@ -215,7 +225,8 @@ function sortRows(rows: ReportRow[], by: string, reverse: boolean) {
   return [...rows].sort((a, b) => {
     const [x, y] = [val(a), val(b)]
     if (!x || !y) return Number(!x) - Number(!y)
-    return x.localeCompare(y, undefined, { numeric: true }) * (reverse ? -1 : 1)
+    const order = Number(x) - Number(y)
+    return (Number.isNaN(order) ? x.localeCompare(y, undefined, { numeric: true }) : order) * (reverse ? -1 : 1)
   })
 }
 
@@ -238,8 +249,10 @@ function PropertiesBoard({ rows, group, first, hidden, hideEmpty, fields, colors
     if (draggedCol !== null && draggedCol !== to) onColumns?.(placed(columns, names.indexOf(draggedCol), names.indexOf(to)))
   }
   const shown = columns.filter((c) => !hidden.some((h) => same(h, c.name || NO_VALUE)) && !(hideEmpty && !rows.some((r) => isIn(r, c.name))))
-  // people, linked pages and values from a table in the page can't be set by moving a card
+  // people, linked pages and values from a table in the page can't be set by moving a card,
+  // nor those of a page the reader can't edit
   const movable = (r: ReportRow) => {
+    if (!r.canEdit) return false
     const kind = find(r.values, group)?.type
     return kind === 'select' || kind === 'text' || (!kind && isIn(r, ''))
   }
@@ -358,6 +371,14 @@ function withViews(params: Params, views: Params[]): Params {
   return { ...next, ...first, ...(clean.length > 1 || name ? { views: JSON.stringify(clean) } : {}) }
 }
 
+/** What decides which pages a report shows, in the parameters that the settings change: labels
+ *  and spaces of an imported report can be in its CQL or in parameters with other names. */
+function plainSource(params: Params): Params {
+  const { cql: _cql, label: _label, space: _space, spaceKey: _spaceKey, ...rest } = params
+  const { labels, spaces } = querySpec(params, '@self')
+  return { ...rest, labels: labels.join(', '), spaces: spaces.map((s) => (s === '@SELF' ? '@self' : s)).join(', ') || '@all' }
+}
+
 const viewName = (v: Params) => v.name || (v.group ? tr('Board') : tr('Table'))
 
 function PropertiesReport({ id, params, page, onParams }: { id?: string; params: Params; page: Page | undefined; onParams?: (p: Params) => void }) {
@@ -461,11 +482,11 @@ function PropertiesReport({ id, params, page, onParams }: { id?: string; params:
             <ViewSettings
               key={at}
               view={view}
-              params={params}
+              source={plainSource(params)}
               known={q.data?.columns ?? []}
               rows={rows}
               onChange={change}
-              onSource={(p) => onParams({ ...params, ...p })}
+              onSource={(p) => onParams({ ...plainSource(params), ...p })}
               onRemove={views.length > 1 ? () => { saveViews(views.filter((_, i) => i !== at)); setMenu('') } : undefined}
             />
           </Popover>
@@ -572,7 +593,7 @@ const CONDITION = /^(.+?)\s*(!=|<=|>=|=|~|<|>)\s*(.*)$/
 const OPERATORS: Record<string, string> = { '=': tr('is'), '!=': tr('is not'), '~': tr('contains'), '<': '<', '>': '>', '<=': '≤', '>=': '≥' }
 
 /** The settings of a view, as a menu: every change shows at once. */
-function ViewSettings({ view, params, known, rows, onChange, onSource, onRemove }: { view: Params; params: Params; known: string[]; rows: ReportRow[]; onChange: (patch: Params) => void; onSource: (patch: Params) => void; onRemove?: () => void }) {
+function ViewSettings({ view, source, known, rows, onChange, onSource, onRemove }: { view: Params; source: Params; known: string[]; rows: ReportRow[]; onChange: (patch: Params) => void; onSource: (patch: Params) => void; onRemove?: () => void }) {
   const [panel, setPanel] = useState<'' | 'fields' | 'group' | 'filter' | 'sort' | 'source'>('')
   const [extra, setExtra] = useState('')
   const [cond, setCond] = useState({ key: '', op: '=', value: '' })
@@ -622,7 +643,7 @@ function ViewSettings({ view, params, known, rows, onChange, onSource, onRemove 
         {row('group', <Columns3 size={15} />, titles.group, group)}
         {row('filter', <ListFilter size={15} />, titles.filter, filters.length ? String(filters.length) : '')}
         {row('sort', <ArrowUpDown size={15} />, titles.sort, view.sortBy ?? '')}
-        {row('source', <FileText size={15} />, titles.source, params.parent === '@self' ? tr('Below this page') : params.spaces === '@all' ? tr('All spaces') : params.labels ?? params.label ?? '')}
+        {row('source', <FileText size={15} />, titles.source, source.parent === '@self' ? tr('Below this page') : source.labels || (source.spaces === '@all' ? tr('All spaces') : ''))}
         {onRemove && <><div className="menu-sep" /><button className="menu-item" onClick={onRemove}><Trash2 size={15} /> {tr('Delete view')}</button></>}
       </>
     )
@@ -652,7 +673,7 @@ function ViewSettings({ view, params, known, rows, onChange, onSource, onRemove 
             >
               <span className="board-swatch" data-color={c.color}>
                 <select aria-label={tr('Colour of “{name}”', { name: c.name || tr('No value') })} value={c.color} onChange={(e) => onChange({ groupValues: columnParam(columns.map((x) => (x === c ? { ...x, color: e.target.value } : x))) })}>
-                  {BOARD_COLORS.map((b) => <option key={b} value={b}>{b}</option>)}
+                  {BOARD_COLORS.map((b) => <option key={b} value={b}>{COLOR_NAMES[b]}</option>)}
                 </select>
               </span>
               {c.name || tr('No value')}
@@ -711,11 +732,11 @@ function ViewSettings({ view, params, known, rows, onChange, onSource, onRemove 
       {panel === 'source' && (
         <div className="view-menu-body">
           <label className="row small" style={{ gap: 6 }}>
-            <input type="checkbox" checked={params.parent === '@self'} onChange={(e) => onSource({ parent: e.target.checked ? '@self' : '' })} />{' '}{tr('Only pages directly below this page')}</label>
+            <input type="checkbox" checked={source.parent === '@self'} onChange={(e) => onSource({ parent: e.target.checked ? '@self' : '' })} />{' '}{tr('Only pages directly below this page')}</label>
           <label className="row small" style={{ gap: 6 }}>
-            <input type="checkbox" checked={params.spaces === '@all'} onChange={(e) => onSource({ spaces: e.target.checked ? '@all' : '@self' })} />{' '}{tr('All spaces (not only this one)')}</label>
+            <input type="checkbox" checked={source.spaces === '@all'} onChange={(e) => onSource({ spaces: e.target.checked ? '@all' : '@self' })} />{' '}{tr('All spaces (not only this one)')}</label>
           <label className="small">{tr('Pages with these labels')}
-            <input className="input" defaultValue={params.labels ?? params.label ?? ''} placeholder={tr('project, active')} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur() } }} onBlur={(e) => { if (e.target.value.trim() !== (params.labels ?? params.label ?? '')) onSource({ labels: e.target.value.trim(), label: '' }) }} />
+            <input className="input" defaultValue={source.labels} placeholder={tr('project, active')} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur() } }} onBlur={(e) => { if (e.target.value.trim() !== source.labels) onSource({ labels: e.target.value.trim() }) }} />
           </label>
         </div>
       )}

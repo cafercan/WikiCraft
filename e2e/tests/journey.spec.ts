@@ -1938,12 +1938,75 @@ test('page properties: typed values in a panel, and a properties report that fil
   await expect(report.getByRole('region', { name: 'Done' })).toContainText('Launch plan')
   await expect(waiting).not.toContainText('Launch plan')
 
-  // the open view is remembered
-  await page.waitForTimeout(3000)
+  // the open view is remembered (first let the server have the report's last change)
+  await expect.poll(async () => JSON.stringify((await (await ctx.request.get(`/api/pages/${overview}`)).json()).content)).toContain('Waiting')
   await page.reload()
   await expect(report.getByRole('tab', { name: 'Board' })).toHaveAttribute('aria-selected', 'true', { timeout: 20_000 })
   await report.getByRole('tab', { name: 'Table' }).click()
   await expect(report.locator('tbody')).toContainText('Hiring plan')
+  await ctx.close()
+})
+
+test('properties report: cards only move for people who may edit the page, and an imported query can be changed', async ({ browser }) => {
+  const ctx = await browser.newContext({ storageState: ownerState, baseURL: test.info().project.use.baseURL })
+  const headers = { 'X-Wikicraft': '1' }
+  const reader = { name: 'Rita Reader', email: 'rita-board@e2e.test', password: 'board-test-123' }
+  const ok = async (sent: ReturnType<typeof ctx.request.get>) => {
+    const res = await sent
+    const text = await res.text()
+    expect(res.ok(), text).toBe(true)
+    return text ? JSON.parse(text) : null
+  }
+  await ok(ctx.request.post('/api/users', { headers, data: { ...reader, role: 'member' } }))
+  for (const key of ['BOARD', 'BOARDB']) await ok(ctx.request.post('/api/spaces', { headers, data: { key, name: key, defaultRole: 'editor' } }))
+  const create = async (spaceKey: string, title: string, status: string, label: string) => {
+    const { id } = await ok(ctx.request.post('/api/pages', { headers, data: { spaceKey, title, markdown: title } }))
+    await ok(ctx.request.put(`/api/pages/${id}/properties`, { headers, data: { properties: [{ key: 'Status', type: 'select', value: status }] } }))
+    await ok(ctx.request.put(`/api/pages/${id}/labels`, { headers, data: { labels: [label] } }))
+    return id as string
+  }
+  await create('BOARD', 'Open to all', 'Erledigt', 'alpha')
+  const locked = await create('BOARD', 'Only for its owner', 'Erledigt', 'beta')
+  await create('BOARDB', 'In another space', 'Offen', 'alpha')
+  const { user } = await ok(ctx.request.get('/api/me'))
+  await ok(ctx.request.put(`/api/pages/${locked}/restrictions`, { headers, data: { restrictions: [{ kind: 'edit', subjectType: 'user', subjectId: user.id }] } }))
+  const reportPage = async (title: string, params: object) =>
+    (await ok(ctx.request.post('/api/pages', { headers, data: { spaceKey: 'BOARD', title, content: { type: 'doc', content: [{ type: 'macro', attrs: { name: 'detailssummary', params } }] } } }))).id as string
+  const board = await reportPage('A board', { spaces: '@self', group: 'Status' })
+  const imported = await reportPage('An imported report', { cql: 'label = "alpha" and space = currentSpace()' })
+
+  const page = await login(browser, reader)
+  await page.goto(`/pages/${board}`)
+  const report = page.locator('[data-macro="detailssummary"]')
+  const done = report.getByRole('region', { name: 'Erledigt' })
+  await expect(done).toHaveAttribute('data-color', 'green')
+  await expect(done.locator('.props-board-card')).toHaveCount(2)
+  await expect(report.getByLabel('Move “Open to all” to')).toHaveCount(1)
+  await expect(done.locator('.props-board-card', { hasText: 'Open to all' })).toHaveAttribute('draggable', 'true')
+  await expect(report.getByLabel('Move “Only for its owner” to')).toHaveCount(0)
+  await expect(done.locator('.props-board-card', { hasText: 'Only for its owner' })).toHaveAttribute('draggable', 'false')
+  await page.context().close()
+
+  // the settings show the labels and spaces of the query, and changing one keeps the other
+  const editor = await ctx.newPage()
+  await editor.goto(`/pages/${imported}`)
+  const rows = editor.locator('[data-macro="detailssummary"] tbody tr')
+  await expect(rows).toHaveText([/Open to all/])
+  await expect(editor.locator('.ProseMirror[contenteditable="true"]')).toBeVisible({ timeout: 20_000 })
+  await editor.getByRole('button', { name: 'View settings' }).click()
+  const settings = editor.getByRole('group', { name: 'View settings' })
+  await settings.getByRole('button', { name: 'Pages' }).click()
+  const labels = settings.getByLabel('Pages with these labels')
+  const allSpaces = settings.getByLabel('All spaces (not only this one)')
+  await expect(labels).toHaveValue('alpha')
+  await expect(allSpaces).not.toBeChecked()
+  await allSpaces.check()
+  await expect(rows).toHaveText([/In another space/, /Open to all/])
+  await allSpaces.uncheck()
+  await expect(rows).toHaveText([/Open to all/])
+  await labels.fill('')
+  await labels.press('Enter')
+  await expect(rows).toHaveText([/Only for its owner/, /Open to all/])
   await ctx.close()
 })
 
