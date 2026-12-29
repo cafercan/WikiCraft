@@ -50,7 +50,7 @@ life (2029-03-28).
 
 **Interface and administration**
 
-- English, German and French ([translating](docs/translating.md)); light, dark and high-contrast themes; mobile layout; checked against WCAG 2.2 AA
+- English, German, French and Turkish ([translating](docs/translating.md)); light, dark and high-contrast themes; mobile layout; checked against WCAG 2.2 AA
 - Workspace name, logo, accent colour, date format, time zone and default language; announcement banner; feature switches; attachment limits and blocked file types; usage overview; space administration
 
 Documentation: [user guide](docs/user-guide.md) · [admin guide](docs/admin-guide.md) ·
@@ -181,7 +181,7 @@ All settings are flags or environment variables:
 | `WIKICRAFT_S3_BUCKET` / `WIKICRAFT_S3_ENDPOINT` | — | store attachments and uploads in S3/MinIO/R2/Ceph |
 | `WIKICRAFT_S3_REGION` / `WIKICRAFT_S3_ACCESS_KEY_ID` / `WIKICRAFT_S3_SECRET_ACCESS_KEY` | `AWS_*` env | S3 credentials |
 | `WIKICRAFT_SEARCH` | `tantivy` | `tantivy` (embedded) or `postgres` (shared, for several replicas) |
-| `WIKICRAFT_SEARCH_LANGUAGE` | `auto` | language whose word forms search matches (`auto`: the workspace's default language; `en`, `de`, `fr`, `es`, `it`, `nl`, `pt`, … or `none`); tantivy only |
+| `WIKICRAFT_SEARCH_LANGUAGE` | `auto` | language whose word forms search matches (`auto`: the workspace's default language; `en`, `de`, `fr`, `es`, `it`, `nl`, `pt`, `tr`, … or `none`); tantivy only |
 | `WIKICRAFT_CLUSTER` | `none` | `postgres` to run several replicas (live-edit relay) |
 | `WIKICRAFT_LOG_FORMAT` | `text` | `json` for structured logs |
 | `WIKICRAFT_METRICS_TOKEN` | — | bearer token for `/api/metrics` |

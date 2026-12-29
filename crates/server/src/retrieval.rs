@@ -23,6 +23,7 @@ use crate::authz::{Principal, Role};
 use crate::error::{ApiError, ApiResult};
 use crate::routes::search::{filter_visible, hits_in, visible_spaces};
 use crate::routes::spaces::SpaceRow;
+use crate::search::plain_capital_i;
 
 /// Bumped when the chunker changes: every page is cut again at the next start.
 pub const CHUNKER_VERSION: i32 = 1;
@@ -246,14 +247,17 @@ const STOP_WORDS: &[&str] = &[
     // French
     "les", "des", "une", "est", "sont", "pour", "avec", "dans", "sur", "comment", "quoi", "quel", "quelle", "quels", "quelles", "qui", "que", "pourquoi",
     "est-ce", "nous", "vous", "mon", "mes", "notre", "nos", "votre", "vos", "aux", "par", "pas", "plus", "le", "la", "de", "du", "un", "et", "en", "je", "il",
-    "ce", "ou", "où", "ne", "se", "sa", "son",
+    "ce", "ou", "où", "ne", "se", "sa", "son", // Turkish
+    "ve", "veya", "bir", "bu", "şu", "için", "ile", "nasıl", "nedir", "neden", "niçin", "niye", "hangi", "hangisi", "nerede", "nereden", "nereye", "kimdir",
+    "kaç", "mı", "mi", "mu", "mü", "ama", "gibi", "daha", "çok", "ise", "olan", "olarak", "benim", "bizim", "bana", "bize", "lütfen", "göster", "anlat",
+    "açıkla",
 ];
 
 /// The words of a question worth searching for: stop words and one-letter words dropped,
 /// lower-cased, each once, at most 16.
 pub fn keywords(question: &str) -> Vec<String> {
     let mut words: Vec<String> = Vec::new();
-    for w in question.split(|c: char| !c.is_alphanumeric()).map(|w| w.to_lowercase()) {
+    for w in plain_capital_i(question).split(|c: char| !c.is_alphanumeric()).map(|w| w.to_lowercase()) {
         if w.chars().count() > 1 && !STOP_WORDS.contains(&w.as_str()) && !words.contains(&w) {
             words.push(w);
         }
@@ -617,6 +621,7 @@ mod tests {
         assert_eq!(keywords("How do I connect to the VPN?"), ["connect", "vpn"]);
         assert_eq!(keywords("Which IP does the CI use?"), ["ip", "ci"]);
         assert_eq!(keywords("Wie beantrage ich Ferien?"), ["beantrage", "ferien"]);
+        assert_eq!(keywords("İzin için nasıl başvuru yapılır?"), ["izin", "başvuru", "yapılır"]);
         assert!(keywords("??").is_empty());
     }
 

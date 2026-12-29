@@ -1990,7 +1990,7 @@ paths:
                 bio: *id001
                 language:
                   type: string
-                  description: 'interface language: en, de, fr, es, pt, it, nl, pl, ja, zh, ko, ar, he; "" = the workspace
+                  description: 'interface language: en, de, fr, es, pt, it, nl, pl, tr, ja, zh, ko, ar, he; "" = the workspace
                     default'
                 treeExpandOnOpen:
                   type: boolean

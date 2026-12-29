@@ -15,8 +15,8 @@ is the key, so a catalog is a plain map:
   order the language needs.
 - **Plurals**: messages with `{count}` take an object with the language's plural categories
   (`zero`, `one`, `two`, `few`, `many`, `other`, as `Intl.PluralRules` names them; English and
-  German need `one` and `other`, French `one`, `many` and `other`, Polish `one`, `few`, `many` and
-  `other`).
+  German need `one` and `other`, Turkish too (the text is the same in both), French `one`, `many`
+  and `other`, Polish `one`, `few`, `many` and `other`).
 - A text without a translation shows in English, so a catalog can be completed step by step.
 - Search keywords (lower-case word lists such as `new add template`) work best with the English
   words kept after the translated ones.

@@ -191,6 +191,7 @@ pub fn search_language(code: &str) -> String {
         "no" | "nb" | "norwegian" => "no",
         "fi" | "finnish" => "fi",
         "ru" | "russian" => "ru",
+        "tr" | "turkish" => "tr",
         "ar" | "arabic" => "ar",
         _ => "none",
     };
@@ -211,6 +212,7 @@ fn stemmer_for(code: &str) -> Option<Language> {
         "no" => Language::Norwegian,
         "fi" => Language::Finnish,
         "ru" => Language::Russian,
+        "tr" => Language::Turkish,
         "ar" => Language::Arabic,
         _ => return None,
     })
@@ -689,7 +691,7 @@ fn is_cjk(c: char) -> bool {
 
 /// The Turkish `İ` as `I`. Its lower case is an `i` and a separate combining dot, which neither the
 /// ASCII folding removes nor a typed `i` matches.
-fn plain_capital_i(text: &str) -> String {
+pub fn plain_capital_i(text: &str) -> String {
     text.replace('İ', "I")
 }
 
@@ -809,10 +811,13 @@ mod tests {
         assert_eq!(tokens(&mut de, "Seiten Seite Häuser"), tokens(&mut de, "seite seite haus"));
         let mut en = stems_analyzer("en");
         assert_eq!(tokens(&mut en, "deployments deploying"), ["deploy", "deploy"]);
+        let mut tr = stems_analyzer("tr");
+        assert_eq!(tokens(&mut tr, "Belgeler sayfaları İçerikler"), tokens(&mut tr, "belge sayfa içerik"));
         let mut none = stems_analyzer("none");
         assert_eq!(tokens(&mut none, "Deployments"), ["deployments"]);
         assert_eq!(search_language("de-CH"), "de");
         assert_eq!(search_language("German"), "de");
+        assert_eq!(search_language("tr-TR"), "tr");
         assert_eq!(search_language("ja"), "none");
     }
 

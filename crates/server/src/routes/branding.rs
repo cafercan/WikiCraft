@@ -60,7 +60,7 @@ pub fn clean_page_open_mode(mode: &str) -> ApiResult<Option<String>> {
 }
 
 /// The languages the interface is available in.
-pub const LANGUAGES: &[&str] = &["en", "de", "de-x-sie", "fr", "es", "pt", "it", "nl", "pl", "ja", "zh", "ko", "ar", "he"];
+pub const LANGUAGES: &[&str] = &["en", "de", "de-x-sie", "fr", "es", "pt", "it", "nl", "pl", "tr", "ja", "zh", "ko", "ar", "he"];
 
 /// A supported language code, `Ok(None)` for "" (the browser decides).
 pub fn clean_language(s: &str) -> ApiResult<Option<String>> {

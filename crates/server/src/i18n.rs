@@ -19,6 +19,7 @@ const CATALOGS: &[(&str, &str)] = &[
     ("de", include_str!("../../../web/src/locales/de.json")),
     ("de-x-sie", include_str!("../../../web/src/locales/de-x-sie.json")),
     ("fr", include_str!("../../../web/src/locales/fr.json")),
+    ("tr", include_str!("../../../web/src/locales/tr.json")),
 ];
 
 type Catalog = HashMap<String, Value>;
@@ -99,7 +100,7 @@ pub fn tr_n(lang: &str, key: &str, count: i64, vars: &[(&str, &str)]) -> String 
 pub fn date(lang: &str, d: chrono::NaiveDate, long: bool) -> String {
     use chrono::Datelike;
     let lang = if lang == "de-x-sie" { "de" } else { lang };
-    const MONTHS: [(&str, [&str; 12], [&str; 12]); 3] = [
+    const MONTHS: [(&str, [&str; 12], [&str; 12]); 4] = [
         (
             "en",
             ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
@@ -114,6 +115,11 @@ pub fn date(lang: &str, d: chrono::NaiveDate, long: bool) -> String {
             "fr",
             ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."],
             ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"],
+        ),
+        (
+            "tr",
+            ["Oca", "Şub", "Mar", "Nis", "May", "Haz", "Tem", "Ağu", "Eyl", "Eki", "Kas", "Ara"],
+            ["Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"],
         ),
     ];
     let (_, short, full) = MONTHS.iter().find(|(code, _, _)| *code == lang).unwrap_or(&MONTHS[0]);
@@ -187,6 +193,8 @@ mod tests {
         assert_eq!(tr_n("en", "{count} updates in WikiCraft", 3, &[]), "3 updates in WikiCraft");
         assert_eq!(tr_n("de", "The invitation is valid for {count} days.", 1, &[]), "Die Einladung ist 1 Tag gültig.");
         assert_eq!(tr_n("de", "The invitation is valid for {count} days.", 7, &[]), "Die Einladung ist 7 Tage gültig.");
+        assert_eq!(tr_n("tr", "The invitation is valid for {count} days.", 1, &[]), "Davet 1 gün geçerlidir.");
+        assert_eq!(tr_n("tr", "The invitation is valid for {count} days.", 7, &[]), "Davet 7 gün geçerlidir.");
         assert_eq!(plural("fr", 0), "one");
         assert_eq!(plural("fr", 2_000_000), "many");
     }
@@ -198,6 +206,8 @@ mod tests {
         assert_eq!(date("de", d, true), "7. Dezember 2026");
         assert_eq!(date("de-x-sie", d, true), date("de", d, true));
         assert_eq!(date("fr", d, false), "7 déc. 2026");
+        assert_eq!(date("tr", d, false), "7 Ara 2026");
+        assert_eq!(date("tr", d, true), "7 Aralık 2026");
         assert_eq!(date("xx", d, true), "7 December 2026");
     }
 
@@ -208,6 +218,7 @@ mod tests {
         assert_eq!(from_accept_language(Some("en;q=0.1,fr;q=0.9")), Some("fr"));
         assert_eq!(from_accept_language(Some("es")), None);
         assert_eq!(from_accept_language(None), None);
+        assert_eq!(from_accept_language(Some("tr-TR,tr;q=0.9,en;q=0.8")), Some("tr"));
         assert_eq!(supported("FR"), Some("fr"));
         assert_eq!(supported("DE-X-SIE"), Some("de-x-sie"));
     }

@@ -79,8 +79,8 @@ else is configured afterwards:
   language, or a fixed pattern such as `DD.MM.YYYY`, also in exported report tables) and the
   default time zone for people who haven't set their own (it also decides when due-task
   reminders go out), and the default interface language for people who haven't chosen their own
-  (otherwise their browser's language decides). The interface is available in English, German and
-  French; see [Translating WikiCraft](translating.md) to complete another language.
+  (otherwise their browser's language decides). The interface is available in English, German,
+  French and Turkish; see [Translating WikiCraft](translating.md) to complete another language.
   *Deutsch (Du)* is the standard German option; choose *Deutsch (Sie)* to make formal German
   the workspace default instead.
   Pages open ready for editing by default; admins can choose reading mode here instead. Editors can switch
