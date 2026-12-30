@@ -2355,6 +2355,10 @@ test('a long properties report has pages, says how many rows there are and is so
   await expect(footer).toContainText('1–50 of 60 pages')
   // a few columns fit the page
   expect(await report.locator('.macro-table-wrap').evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0)
+  // the pencil of a cell is beside its number, not on top of it
+  const covered = await rows.first().locator('td[data-num]').evaluate((cell) =>
+    cell.querySelector('.cell-edit')!.getBoundingClientRect().right > cell.querySelector('span')!.getBoundingClientRect().left)
+  expect(covered).toBe(false)
   await footer.getByRole('button', { name: 'Next page' }).click()
   await expect(rows).toHaveCount(10)
   await expect(rows.first()).toContainText('Part 51')

@@ -1130,6 +1130,9 @@ button.page-prop-key-btn:hover, button.page-prop-key-btn:focus-visible { backgro
 .cell-edit { position: absolute; top: 5px; inset-inline-end: 4px; display: inline-flex; padding: 4px; border: 0; border-radius: 5px; background: var(--bg-hover); color: var(--text-soft); cursor: pointer; opacity: 0; }
 .cell-editable:hover .cell-edit, .page-prop-value:hover .cell-edit, .cell-edit:focus-visible { opacity: 1; }
 @media (hover: none) { .cell-edit { opacity: 1; } }
+/* numbers are at the end of their cell: the pencil is on the other side, not on top of them */
+.props-table .cell-editable[data-num] { padding-inline-start: 28px; }
+.props-table [data-num] > .cell-edit { inset-inline: 4px auto; }
 .cell-editor .prop-chip-btn { border: 0; }
 .cell-editor .prop-chip-btn[aria-pressed="true"] { box-shadow: 0 0 0 1.5px var(--lc, currentColor); }
 .cell-editor { position: fixed; z-index: 60; padding: 6px; overflow: auto; box-shadow: var(--shadow); }
