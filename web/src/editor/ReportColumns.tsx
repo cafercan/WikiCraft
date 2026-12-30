@@ -3,7 +3,7 @@
 
 import { useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronDown, Columns3, Eye, EyeOff, ListPlus, MoveHorizontal, RotateCcw, Save } from 'lucide-react'
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, ChevronDown, Columns3, Eye, EyeOff, ListPlus, MoveHorizontal, RotateCcw, Save, Sigma } from 'lucide-react'
 import { t as tr } from '../i18n'
 import type { PropertyType } from '../api'
 import { Popover } from '../components/Popover'
@@ -11,6 +11,7 @@ import { PropIcon } from '../components/PageProperties'
 import { useFloatingMenu } from '../components/floatingMenu'
 import { PickRow, placed, useReorder } from './PickRow'
 import { keepSelection } from './ReportPaging'
+import { totalName, totalsFor, type Total, type Totals } from './reportTotals'
 import { find, nameFromList, nameInList, namesParam, type ReportRow, same, setFor, typeOf, valuesOf } from './reportRows'
 
 /** What a table is sorted by: a property, or the title (null). Rows that are equal in it are in
@@ -111,6 +112,11 @@ export interface ColumnActions {
   /** the columns to show, in this order */
   onColumns: (columns: string[]) => void
   onWidths: (widths: Widths) => void
+  /** what is worked out below the columns */
+  totals: Totals
+  /** what the values are, for what can be worked out */
+  totalType: (col: string) => PropertyType | undefined
+  onTotal: (col: string, total?: Total) => void
   /** back to the columns of the view */
   onReset?: () => void
 }
@@ -187,14 +193,17 @@ export function ColumnHeads({ title, columns, types, chars, sort, viewSort, sizi
 
 /** The head of a column. A click sorts by it, with Shift after the columns before. */
 function ColumnHead({ name, col, type, width, sort, viewSort, sizing, drag, first, last, onMove, onHide, onAutoWidths, actions }: { name: string; col: string | null; type?: PropertyType; width: number; sort: Sort[]; viewSort: Sort[]; sizing: ReturnType<typeof useWidths>; drag?: object; first?: boolean; last?: boolean; onMove?: (by: number) => void; onHide?: () => void; onAutoWidths?: () => void; actions: ColumnActions }) {
-  const { button, menu, place, setPlace, open, style } = useFloatingMenu(230, 300)
+  const { button, menu, place, setPlace, open, style } = useFloatingMenu(230, 340)
+  // the menu shows what can be worked out
+  const [adding, setAdding] = useState(false)
+  const total = col === null ? undefined : setFor(actions.totals, col)
   const at = sort.findIndex((s) => sameColumn(s.by, col))
   const on = at >= 0 ? sort[at] : undefined
   const from = useRef<number | null>(null)
   const rtl = document.documentElement.dir === 'rtl'
   const by = (x: number) => (from.current === null ? 0 : (x - from.current) * (rtl ? -1 : 1))
-  const item = (icon: React.ReactNode, text: string, run: () => void, disabled = false) => (
-    <button className="menu-item" disabled={disabled} onClick={() => {
+  const item = (icon: React.ReactNode, text: string, run: () => void, disabled = false, chosen?: boolean) => (
+    <button className="menu-item" aria-pressed={chosen} disabled={disabled} onClick={() => {
       const heads = button.current?.closest('tr')
       setPlace(null)
       button.current?.focus({ preventScroll: true })
@@ -211,7 +220,7 @@ function ColumnHead({ name, col, type, width, sort, viewSort, sizing, drag, firs
         {on && (on.reverse ? <ArrowDown size={13} aria-hidden="true" /> : <ArrowUp size={13} aria-hidden="true" />)}
         {on && sort.length > 1 && <small>{at + 1}</small>}
       </button>
-      <button ref={button} className="head-menu-btn" title={tr('Column “{name}”', { name })} aria-label={tr('Column “{name}”', { name })} aria-expanded={open} onClick={(e) => setPlace(open ? null : e.currentTarget.getBoundingClientRect())}><ChevronDown size={14} aria-hidden="true" /></button>
+      <button ref={button} className="head-menu-btn" title={tr('Column “{name}”', { name })} aria-label={tr('Column “{name}”', { name })} aria-expanded={open} onClick={(e) => { setAdding(false); setPlace(open ? null : e.currentTarget.getBoundingClientRect()) }}><ChevronDown size={14} aria-hidden="true" /></button>
       <span
         className="head-resize"
         role="separator"
@@ -245,6 +254,9 @@ function ColumnHead({ name, col, type, width, sort, viewSort, sizing, drag, firs
       />
       {place && createPortal(
         <div ref={menu} className="menu head-menu" role="group" aria-label={tr('Column “{name}”', { name })} style={style} onClick={(e) => e.stopPropagation()}>
+          {adding && col !== null ? <>
+            {[undefined, ...totalsFor(actions.totalType(col))].map((t) => <span key={t ?? ''}>{item(t === total ? <Check size={15} aria-hidden="true" /> : <i className="no-icon" />, t ? totalName(t, actions.totalType(col)) : tr('Nothing'), () => actions.onTotal(col, t), false, t === total)}</span>)}
+          </> : <>
           {item(<ArrowUp size={15} aria-hidden="true" />, tr('Sort ascending'), () => actions.onSort([{ by: col, reverse: false }]))}
           {item(<ArrowDown size={15} aria-hidden="true" />, tr('Sort descending'), () => actions.onSort([{ by: col, reverse: true }]))}
           {!on && sort !== BY_TITLE && item(<ListPlus size={15} aria-hidden="true" />, tr('Then sort by this'), () => actions.onSort([...sort, { by: col, reverse: false }]))}
@@ -254,7 +266,9 @@ function ColumnHead({ name, col, type, width, sort, viewSort, sizing, drag, firs
           {onMove && item(<ArrowRight size={15} aria-hidden="true" />, tr('Move to the right'), () => onMove(rtl ? -1 : 1), rtl ? first : last)}
           {onHide && item(<EyeOff size={15} aria-hidden="true" />, tr('Hide this column'), onHide)}
           {onAutoWidths && item(<MoveHorizontal size={15} aria-hidden="true" />, tr('Automatic widths'), onAutoWidths)}
+          {col !== null && <button className="menu-item" onClick={() => { setAdding(true); requestAnimationFrame(() => menu.current?.querySelector('button')?.focus()) }}><Sigma size={15} aria-hidden="true" /> {tr('Calculate…')}</button>}
           {actions.onReset && item(<RotateCcw size={15} aria-hidden="true" />, tr('Columns as in the view'), actions.onReset)}
+          </>}
         </div>, document.body)}
     </th>
   )

@@ -178,7 +178,16 @@ column comes after those that the table is sorted by already. The arrow at the e
 the column, and automatic widths. Drag a head to move its column, and the line at its end to change the width (or use
 the arrow keys on it). As a reader you change this for yourself, in your browser, and *Columns as in the view* brings
 back what everyone sees; while you edit the page, columns and widths are changed for everyone, and the order with *Save this order for
-everyone* in the menu of a head. The button beside the search field lists all columns, to show, hide and move them. A group of a table and a column
+everyone* in the menu of a head. The button beside the search field lists all columns, to show, hide and move them.
+
+*Calculate…* in the menu of a head puts a **total** below its column: how many pages have it filled in or empty, how many
+different values there are, and for numbers the sum, average, smallest and largest, for days the earliest and latest. It
+counts all rows that the search and the filters leave, not only those on this page of the table; in a grouped table
+each group has its own too. A total is – when a value of the column can't be read as a number or a day. The download button beside the search
+field (from ten pages on, for those who may export pages) saves these rows as a **CSV** file for a
+spreadsheet, with the columns and the order that you see.
+
+A group of a table and a column
 of a board show their first 50 pages, and more with *Show more*. Print-outs and exports have all of them.
 A report looks at up to 2000 pages, and says so if there are more.
 

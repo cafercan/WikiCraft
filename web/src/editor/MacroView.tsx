@@ -8,8 +8,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from 'react-router-dom'
 import { ArrowLeft, ArrowUpDown, CalendarRange, Check, CheckSquare, ChevronRight, CircleDot, Clock, Columns3, Download, ExternalLink, FilePlus2, FileText, List, ListFilter, ListTree, Milestone, MoreHorizontal, PanelRight, Paperclip, Pencil, Plus, Puzzle, Search, SlidersHorizontal, Table2, Tag, Trash2, X } from 'lucide-react'
 import TemplatePicker from '../components/TemplatePicker'
-import { useToast } from '../ui'
-import { api, formatBytes, formatDate, formatDateOnly, type Attachment, type Page, type PropertyData, type PropertyType } from '../api'
+import { useFeatures, useToast } from '../ui'
+import { api, can, formatBytes, formatDate, formatDateOnly, type Attachment, type Page, type PropertyData, type PropertyType } from '../api'
 import { FileMenu, fileUrl } from '../components/FileMenu'
 import { CellEditor, PropertyValue, removeFile, setProperty } from '../components/PageProperties'
 import { PropertyOptions } from '../components/PropertyOptions'
@@ -18,8 +18,9 @@ import { Popover } from '../components/Popover'
 import { LineIcon, parseSymbol } from '../icons'
 import { PickRow, placed, useReorder } from './PickRow'
 import { BY_TITLE, ColumnHeads, columnWidths, ColumnsMenu, parseSort, parseWidths, sortParams, sortRows, TITLE, useWidths, widthsParam, type ColumnActions, type Sort, type Widths } from './ReportColumns'
+import { csvOf, download, parseTotals, rowsOnce, totalName, totalOf, totalsParam, totalType, withTotal } from './reportTotals'
 import { conditionsWith, filterRows, ReportFilters, ReportSearch, searchRows, useOwn, useReportFilters } from './ReportFilters'
-import { find, holdsSeveral, isList, nameFromList, namesParam, parts, same, typeOf, valuesOf, type ReportPage, type ReportRow } from './reportRows'
+import { find, holdsSeveral, isList, nameFromList, namesParam, parts, same, setFor, typeOf, valuesOf, type ReportPage, type ReportRow } from './reportRows'
 import { TableScrollbar } from './TableScrollbar'
 import { AT_FIRST, keepSelection, pagerSizes, ReportFooter, ShowMore, shownOf, usePrinting } from './ReportPaging'
 
@@ -480,6 +481,18 @@ function PropertiesTable({ rows, listed, shown, columns, title, group, groups, s
       ))}
     </tr>
   )
+  // of all rows that are listed, not only of those on this page of the table
+  const totalLine = (of: ReportRow[]) => columns.some((c) => setFor(actions.totals, c)) && (
+    <tr className="table-total">
+      <td />
+      {columns.map((c, i) => {
+        const total = setFor(actions.totals, c)
+        const type = total && actions.totalType(c)
+        return <td key={c} data-num={types[i] === 'number' || undefined}>{total && <><span className="faint">{totalName(total, type)}</span> {totalOf(of, c, total, type, lists.has(c)) || '–'}</>}</td>
+      })}
+    </tr>
+  )
+  const allTotals = totalLine(group ? rowsOnce(groups) : listed)
   return (
     <>
     <WideTable style={sizing.style}>
@@ -500,10 +513,12 @@ function PropertiesTable({ rows, listed, shown, columns, title, group, groups, s
             </tr>
             {open && shownOf(g.rows, most, kept).map(line)}
             {open && g.rows.length > most && <tr className="table-add"><td colSpan={columns.length + 1}><ShowMore shown={most} of={g.rows.length} onMore={(n) => setMore({ ...more, [key(g.name)]: n })} /></td></tr>}
+            {open && groups.length > 1 && totalLine(g.rows)}
             {open && addLine(g.name)}
           </tbody>
         )
       })}
+      {allTotals && <tfoot>{allTotals}</tfoot>}
     </WideTable>
     {editing && (
       <CellEditor
@@ -526,7 +541,7 @@ function PropertiesTable({ rows, listed, shown, columns, title, group, groups, s
 }
 
 /** What a view of a properties report sets; the rest (labels, spaces, parent) is shared by all. */
-const VIEW_KEYS = ['headings', 'where', 'sortBy', 'reverseSort', 'layout', 'group', 'groupValues', 'groupHidden', 'hideEmpty', 'openIn', 'widths']
+const VIEW_KEYS = ['headings', 'where', 'sortBy', 'reverseSort', 'layout', 'group', 'groupValues', 'groupHidden', 'hideEmpty', 'openIn', 'widths', 'totals']
 
 /** A view with a `group` is a board, unless its layout is a table (with a section for each value). */
 const isBoard = (v: Params) => !!v.group && v.layout !== 'table'
@@ -560,6 +575,7 @@ function plainSource(params: Params): Params {
 const viewName = (v: Params) => v.name || (isBoard(v) ? tr('Board') : tr('Table'))
 
 function PropertiesReport({ id, params, page, onParams }: { id?: string; params: Params; page: Page | undefined; onParams?: (p: Params) => void }) {
+  const features = useFeatures()
   const views = reportViews(params)
   // the reader's own choice of view, by name: others may add and move views
   const [active, setActive] = useState(() => (id && localStorage.getItem(`wc-view-${id}`)) || '')
@@ -616,10 +632,11 @@ function PropertiesReport({ id, params, page, onParams }: { id?: string; params:
   })
   // the reader's own columns, until those of the view are changed; while the page is edited they are the view's
   const [ownColumns, setOwnColumns, moveColumns] = useOwn<Params>('columns', id, viewName(view))
-  const columnsOver = `${view.headings ?? ''}|${view.widths ?? ''}|${group}`
+  const columnsOver = `${view.headings ?? ''}|${view.widths ?? ''}|${view.totals ?? ''}|${group}`
   const own = !onParams && ownColumns?.over === columnsOver ? ownColumns : undefined
   const headings = csv(own?.headings ?? view.headings).map(nameFromList)
   const widths = parseWidths(own?.widths ?? view.widths)
+  const totals = parseTotals(own?.totals ?? view.totals)
   const changeColumns = (patch: Params) => (onParams ? change(patch) : setOwnColumns({ ...own, ...patch, over: columnsOver }))
   // the groups of a table already show the property they are made of
   const columns = (headings.length ? headings : (q.data?.columns ?? []).slice(0, 8)).filter((c) => !same(c, group))
@@ -737,8 +754,11 @@ function PropertiesReport({ id, params, page, onParams }: { id?: string; params:
   const columnsMenu = !isBoard(view) && <ColumnsMenu columns={columns} known={(q.data?.columns ?? []).filter((c) => !same(c, group))} onColumns={(next) => changeColumns({ headings: namesParam(next) })} onReset={own && (() => setOwnColumns())} />
   const searchField = !tools ? own && rows.length > 0 && <span className="report-tools">{columnsMenu}</span> : (
     <span className="report-tools">
-      <ReportSearch value={search} onChange={(text) => look(() => setSearch(text))} />
+      <ReportSearch key={viewName(view)} value={search} onChange={(text) => look(() => setSearch(text))} />
       {columnsMenu}
+      {!isBoard(view) && features.exports !== false && can(page?.access, 'export') && (
+        <button className="icon-btn" ref={keepSelection} title={tr('Download the table as CSV')} aria-label={tr('Download the table as CSV')} disabled={!listed.length} onClick={() => download(`${page?.title ?? ''} ${plain ? '' : viewName(view)}`, csvOf(group ? rowsOnce(groups) : listed, params.firstcolumn || tr('Title'), group ? [group, ...columns] : columns))}><Download size={15} /></button>
+      )}
     </span>
   )
   const bar = !plain || !!onParams
@@ -747,6 +767,9 @@ function PropertiesReport({ id, params, page, onParams }: { id?: string; params:
     onSaveSort: onParams && sort !== viewSort ? () => { setOwnSort(null); change(sortParams(sort)) } : undefined,
     onColumns: (next) => changeColumns({ headings: namesParam(next) }),
     onWidths: (next) => changeColumns({ widths: widthsParam(next) }),
+    totals,
+    totalType: (col) => totalType(rows, col),
+    onTotal: (col, total) => changeColumns({ totals: totalsParam(withTotal(totals, col, total)) }),
     onReset: own && (() => setOwnColumns()),
   }
   const typed = (property: string) => typeOf(rows, property)
