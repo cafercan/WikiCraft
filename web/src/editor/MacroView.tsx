@@ -754,7 +754,7 @@ function PropertiesReport({ id, params, page, onParams }: { id?: string; params:
   const columnsMenu = !isBoard(view) && <ColumnsMenu columns={columns} known={(q.data?.columns ?? []).filter((c) => !same(c, group))} onColumns={(next) => changeColumns({ headings: namesParam(next) })} onReset={own && (() => setOwnColumns())} />
   const searchField = !tools ? own && rows.length > 0 && <span className="report-tools">{columnsMenu}</span> : (
     <span className="report-tools">
-      <ReportSearch value={search} onChange={(text) => look(() => setSearch(text))} />
+      <ReportSearch key={viewName(view)} value={search} onChange={(text) => look(() => setSearch(text))} />
       {columnsMenu}
       {!isBoard(view) && features.exports !== false && can(page?.access, 'export') && (
         <button className="icon-btn" ref={keepSelection} title={tr('Download the table as CSV')} aria-label={tr('Download the table as CSV')} disabled={!listed.length} onClick={() => download(`${page?.title ?? ''} ${plain ? '' : viewName(view)}`, csvOf(group ? rowsOnce(groups) : listed, params.firstcolumn || tr('Title'), group ? [group, ...columns] : columns))}><Download size={15} /></button>

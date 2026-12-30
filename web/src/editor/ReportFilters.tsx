@@ -1,7 +1,7 @@
 // What a reader looks for in a properties report: a search field, and a button for each property
 // to filter by. The rows are filtered here; only an editor can make it the filter of the view.
 
-import { useEffect, useRef, useState } from 'react'
+import { startTransition, useEffect, useRef, useState } from 'react'
 import { ChevronDown, Plus, Search, X } from 'lucide-react'
 import { t as tr } from '../i18n'
 import { formatDateOnly } from '../api'
@@ -135,12 +135,19 @@ function offered(rows: ReportRow[], columns: string[]) {
   }).slice(0, 4)
 }
 
+/** `value` is the text at first. A long table is slow to draw: a letter is there at once, and the
+ *  rows follow when nothing more is typed. */
 export function ReportSearch({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+  const [text, setText] = useState(value)
+  const type = (next: string) => {
+    setText(next)
+    startTransition(() => onChange(next))
+  }
   return (
     <span className="report-search" ref={keepSelection}>
       <Search size={14} aria-hidden="true" />
-      <input className="input" aria-label={tr('Search this report')} placeholder={tr('Search…')} value={value} onChange={(e) => onChange(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault(); else if (e.key === 'Escape' && value) { e.stopPropagation(); onChange('') } }} />
-      {value && <button className="icon-btn" title={tr('Clear')} aria-label={tr('Clear')} onClick={(e) => { onChange(''); e.currentTarget.parentElement?.querySelector('input')?.focus() }}><X size={13} /></button>}
+      <input className="input" aria-label={tr('Search this report')} placeholder={tr('Search…')} value={text} onChange={(e) => type(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault(); else if (e.key === 'Escape' && text) { e.stopPropagation(); type('') } }} />
+      {text && <button className="icon-btn" title={tr('Clear')} aria-label={tr('Clear')} onClick={(e) => { type(''); e.currentTarget.parentElement?.querySelector('input')?.focus() }}><X size={13} /></button>}
     </span>
   )
 }
