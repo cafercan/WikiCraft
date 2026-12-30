@@ -9,7 +9,7 @@
 //! 9), and the last word also as a prefix (search as you type). The index rebuilds itself in the
 //! background when its layout ([`INDEX_FORMAT`]) or language changes.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -527,7 +527,12 @@ pub struct WordFinder {
     prefix: bool,
     words: TextAnalyzer,
     stems: TextAnalyzer,
+    /// which of the query's words a word of a text is, if any
+    known: HashMap<String, Option<usize>>,
 }
+
+/// How many words a [`WordFinder`] remembers.
+const KNOWN_WORDS: usize = 200_000;
 
 /// Where a [`WordFinder`] found a word: its number in the query and its bytes in the text.
 pub struct FoundWord {
@@ -547,7 +552,7 @@ impl WordFinder {
             }
         }
         let prefix = query.last().is_some_and(|(w, _)| w.chars().count() >= 3 && !w.chars().any(is_cjk));
-        WordFinder { query, prefix, words, stems }
+        WordFinder { query, prefix, words, stems, known: HashMap::new() }
     }
 
     /// How many different words the query has.
@@ -559,18 +564,34 @@ impl WordFinder {
         self.query.is_empty()
     }
 
+    /// The files of a page can have a lot of text, but not that many different words: each is only
+    /// analyzed once.
     pub fn find(&mut self, text: &str) -> Vec<FoundWord> {
-        let last = self.query.len().wrapping_sub(1);
         let mut out = Vec::new();
-        for (word, stem, from, to) in tokens_with_stems(&mut self.words, &mut self.stems, text) {
-            for (i, (w, s)) in self.query.iter().enumerate() {
-                if *w == word || *s == stem || (self.prefix && i == last && word.starts_with(w.as_str())) {
-                    out.push(FoundWord { word: i, from, to });
-                    break;
+        word_spans(text, |from, to| {
+            let written = &text[from..to];
+            let word = match self.known.get(written) {
+                Some(known) => *known,
+                None => {
+                    let word = self.word_of(written);
+                    if self.known.len() < KNOWN_WORDS {
+                        self.known.insert(written.to_string(), word);
+                    }
+                    word
                 }
+            };
+            if let Some(word) = word {
+                out.push(FoundWord { word, from, to });
             }
-        }
+        });
         out
+    }
+
+    /// Which of the query's words is this one?
+    fn word_of(&mut self, written: &str) -> Option<usize> {
+        let last = self.query.len().wrapping_sub(1);
+        let (word, stem, ..) = tokens_with_stems(&mut self.words, &mut self.stems, written).into_iter().next()?;
+        self.query.iter().enumerate().position(|(i, (w, s))| *w == word || *s == stem || (self.prefix && i == last && word.starts_with(w.as_str())))
     }
 }
 
@@ -845,10 +866,15 @@ impl TokenStream for WordTokens {
 
 fn words(text: &str) -> Vec<Token> {
     let mut out: Vec<Token> = Vec::new();
-    let mut push = |text: &str, from: usize, to: usize| {
+    word_spans(text, |from, to| {
         let position = out.len();
         out.push(Token { offset_from: from, offset_to: to, position, text: plain_capital_i(&text[from..to]), position_length: 1 });
-    };
+    });
+    out
+}
+
+/// Where the words of a text are.
+fn word_spans(text: &str, mut push: impl FnMut(usize, usize)) {
     let mut chars = text.char_indices().peekable();
     while let Some((start, c)) = chars.next() {
         if is_cjk(c) {
@@ -861,10 +887,10 @@ fn words(text: &str) -> Vec<Token> {
                 chars.next();
             }
             if run.len() == 1 {
-                push(text, start, start + c.len_utf8());
+                push(start, start + c.len_utf8());
             }
             for pair in run.windows(2) {
-                push(text, pair[0].0, pair[1].0 + pair[1].1.len_utf8());
+                push(pair[0].0, pair[1].0 + pair[1].1.len_utf8());
             }
         } else if c.is_alphanumeric() {
             let mut end = start + c.len_utf8();
@@ -875,10 +901,9 @@ fn words(text: &str) -> Vec<Token> {
                 end = i + d.len_utf8();
                 chars.next();
             }
-            push(text, start, end);
+            push(start, end);
         }
     }
-    out
 }
 
 #[cfg(test)]
@@ -948,6 +973,27 @@ mod tests {
         assert!(excerpt(&long, &found).contains("<b>needle</b>") && excerpt(&long, &found).chars().count() < 260);
         assert_eq!(wanted_words("\"release notes\" OR plan -draft -\"old plan\" 2026"), "\"release notes\" plan 2026");
         assert!(WordFinder::new("  ", "en").is_empty());
+    }
+
+    #[test]
+    fn words_are_found_as_the_index_has_them() {
+        let text = format!("Häuser HAUS hausen Cafe\u{301} İstanbul istanbul 日本語の文書 iPhone15日本 字 {} v2.0 ﬁne 😀 ẞ العربية, Häuser", "x".repeat(60));
+        for language in ["none", "de", "en", "ar"] {
+            for q in ["haus", "cafe 日本", "istanb", "字 iphone", "ẞ fine", "العربية", "v2 häu", &"x".repeat(60)] {
+                let mut f = WordFinder::new(q, language);
+                let whole: Vec<_> = tokens_with_stems(&mut words_analyzer(), &mut stems_analyzer(language), &text)
+                    .into_iter()
+                    .filter_map(|(word, stem, from, to)| {
+                        let last = f.len().wrapping_sub(1);
+                        let is = |(i, (w, s)): (usize, &(String, String))| *w == word || *s == stem || (f.prefix && i == last && word.starts_with(w.as_str()));
+                        f.query.iter().enumerate().position(is).map(|word| (word, from, to))
+                    })
+                    .collect();
+                for _ in 0..2 {
+                    assert_eq!(f.find(&text).iter().map(|x| (x.word, x.from, x.to)).collect::<Vec<_>>(), whole, "{language} {q}");
+                }
+            }
+        }
     }
 
     #[test]

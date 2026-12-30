@@ -108,16 +108,23 @@ pub struct FileMatch {
 /// How many files of a page a search result names.
 const FILES_PER_HIT: usize = 3;
 
+/// How many files a search looks through, those of the best hits first: it runs for each letter that
+/// is typed.
+const MAX_FILES: i64 = 500;
+
 /// Adds the attached files that made a page a hit: those with all words of the query, or with one
 /// the page itself doesn't have.
 async fn add_files(state: &AppState, q: &str, mut hits: Vec<SearchResult>) -> ApiResult<Vec<SearchResult>> {
     let ids: Vec<Uuid> = hits.iter().map(|h| h.page_id).collect();
     // as much of a file's text as the index has
     let files: Vec<(Uuid, Uuid, String, String)> = sqlx::query_as(
-        "SELECT page_id, id, filename, coalesce(left(text_content, 20000), '') FROM attachments
-         WHERE page_id = ANY($1) AND deleted_at IS NULL ORDER BY lower(filename), id LIMIT 2000",
+        "SELECT a.page_id, a.id, a.filename, coalesce(left(a.text_content, 20000), '')
+         FROM (SELECT id, row_number() OVER (ORDER BY array_position($1, page_id), lower(filename), id) AS n FROM attachments
+               WHERE page_id = ANY($1) AND deleted_at IS NULL) f
+         JOIN attachments a ON a.id = f.id WHERE f.n <= $2 ORDER BY f.n",
     )
     .bind(&ids)
+    .bind(MAX_FILES)
     .fetch_all(&state.db)
     .await?;
     if files.is_empty() {

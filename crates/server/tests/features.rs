@@ -419,7 +419,8 @@ async fn search_names_the_file_with_the_words() {
         let (app, owner) = (&app, &owner);
         async move { app.get(owner, &format!("/search?q={q}")).await.1 }
     };
-    let names = |h: &Value| h[0]["files"].as_array().unwrap().iter().map(|f| f["filename"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    // (none while the page isn't found yet)
+    let names = |h: &Value| h[0]["files"].as_array().into_iter().flatten().map(|f| f["filename"].as_str().unwrap().to_string()).collect::<Vec<_>>();
     // only in the file; its text is escaped
     let h = app
         .eventually(|| async {
