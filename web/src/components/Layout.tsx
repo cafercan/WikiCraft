@@ -2,7 +2,7 @@ import { t } from '../i18n'
 import { useEffect, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useMatch, useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Search, Home as HomeIcon, LayoutGrid, Star, Settings, Plus, LogOut, Moon, Shield, Menu, Trash2, UserCog, Newspaper, ListChecks, Download, Info, TriangleAlert, CircleCheck, X, Keyboard, FolderPlus, Users, Link2, ExternalLink } from 'lucide-react'
+import { Search, Home as HomeIcon, LayoutGrid, Star, Settings, Plus, LogOut, Moon, Shield, Menu, Trash2, UserCog, Newspaper, ListChecks, Download, Info, TriangleAlert, CircleCheck, X, Keyboard, FolderPlus, Users, Link2, ExternalLink, PanelLeftClose, PanelLeftOpen } from 'lucide-react'
 import ShortcutsDialog from './ShortcutsDialog'
 import { api, can, type Page, type Space } from '../api'
 import { Avatar, Logo, SpaceIcon, useFeatures, useMe } from '../ui'
@@ -25,6 +25,16 @@ export function useCurrentSpaceKey(): string | undefined {
   return spaceMatch?.params.key ?? page.data?.spaceKey ?? pendingSpaceKey
 }
 
+const SIDEBAR_HIDDEN = 'wc-sidebar-hidden'
+
+function sidebarHidden() {
+  try {
+    return localStorage.getItem(SIDEBAR_HIDDEN) === '1'
+  } catch {
+    return false
+  }
+}
+
 export default function Layout() {
   const me = useMe()
   const features = useFeatures()
@@ -37,6 +47,17 @@ export default function Layout() {
   const [createPage, setCreatePage] = useState(false)
   const [userMenu, setUserMenu] = useState(false)
   const [mobileOpen, setMobileOpen] = useState(false)
+  // on wide screens; phones open the sidebar over the page (mobileOpen)
+  const [hidden, setHidden] = useState(sidebarHidden)
+  const toggleSidebar = () => setHidden((h) => !h)
+  useEffect(() => {
+    try {
+      if (hidden) localStorage.setItem(SIDEBAR_HIDDEN, '1')
+      else localStorage.removeItem(SIDEBAR_HIDDEN)
+    } catch {
+      /* without storage it lasts until the page is reloaded */
+    }
+  }, [hidden])
   // Keep expanded branches while a page's space is being resolved during navigation.
   const [openTreeNodes, setOpenTreeNodes] = useState<Record<string, boolean>>({})
   const spaceKey = useCurrentSpaceKey()
@@ -59,6 +80,11 @@ export default function Layout() {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault()
         setSearch(true)
+      }
+      // (the key with \ is another one on British keyboards, and some keyboards only have it with AltGr)
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && (e.key === '\\' || e.code === 'Backslash')) {
+        e.preventDefault()
+        setHidden((h) => !h)
       }
     }
     window.addEventListener('keydown', onKey)
@@ -121,14 +147,25 @@ export default function Layout() {
     ...(user ? [{ id: 'profile', label: t('Profile and settings'), keywords: t('account password api token two-factor notifications'), icon: <UserCog size={14} />, run: () => nav('/settings') }] : []),
     ...(isAdmin ? [{ id: 'admin', label: t('Administration'), keywords: t('admin users groups import audit'), icon: <Shield size={14} />, run: () => nav('/admin') }] : []),
     { id: 'theme', label: t('Toggle dark mode'), keywords: t('theme light dark'), icon: <Moon size={14} />, run: toggleTheme },
+    { id: 'sidebar', label: hidden ? t('Show the sidebar') : t('Hide the sidebar'), keywords: t('navigation page tree'), icon: hidden ? <PanelLeftOpen size={14} /> : <PanelLeftClose size={14} />, run: toggleSidebar },
     { id: 'shortcuts', label: t('Keyboard shortcuts'), keywords: t('keys help'), icon: <Keyboard size={14} />, run: () => window.dispatchEvent(new Event('wikicraft:shortcuts')) },
   ]
 
   return (
-    <div className={`shell ${mobileOpen ? 'sidebar-open' : ''}`}>
+    <div className={`shell ${mobileOpen ? 'sidebar-open' : ''}${hidden ? ' sidebar-hidden' : ''}`}>
       <header className="topbar">
         <button className="icon-btn mobile-only" onClick={() => setMobileOpen((o) => !o)} aria-label={t('Menu')}>
           <Menu size={18} />
+        </button>
+        <button
+          className="icon-btn desktop-only"
+          onClick={toggleSidebar}
+          title={hidden ? t('Show the sidebar') : t('Hide the sidebar')}
+          aria-label={hidden ? t('Show the sidebar') : t('Hide the sidebar')}
+          aria-expanded={!hidden}
+          aria-controls="navigation-sidebar"
+        >
+          {hidden ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}
         </button>
         <Link to="/" className="logo-link" style={{ textDecoration: 'none' }}>
           <Logo />
