@@ -2530,6 +2530,14 @@ test('a reader searches and filters a properties report, and an editor saves the
   await filters.getByRole('group', { name: 'Filter by Place' }).getByLabel('No value').check()
   await expect(rows).toHaveCount(20)
   await filters.getByRole('button', { name: 'Clear' }).click()
+  // numbers with a comma or a point, as in the properties themselves
+  await filters.getByRole('button', { name: 'Filter', exact: true }).click()
+  await filters.getByRole('button', { name: 'Price' }).click()
+  await filters.getByLabel('At least').pressSequentially('100,5')
+  await expect(rows).toHaveCount(14)
+  await filters.getByLabel('At most').pressSequentially('120.5')
+  await expect(rows).toHaveCount(2)
+  await filters.getByRole('button', { name: 'Clear' }).click()
 
   // remembered for this reader and this view; nobody else sees it
   await filters.getByRole('button', { name: 'State' }).click()

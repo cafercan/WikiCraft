@@ -561,7 +561,7 @@ const unread = (box: HTMLElement | null) => [...(box?.querySelectorAll('input') 
 const DECIMAL_KEYS = /iP(hone|ad|od)|Mac.*Mobile/.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.userAgent)) ? undefined : 'decimal'
 
 /** A number with a comma or a point. The value stays the last one that could be read. */
-function NumberInput({ value, onChange }: { value: PropertyData; onChange: (v: PropertyData) => void }) {
+export function NumberInput({ value, label, onChange }: { value: PropertyData; label?: string; onChange: (v: PropertyData) => void }) {
   const input = useRef<HTMLInputElement>(null)
   const [text, setText] = useState(() => (typeof value === 'number' ? editableNumber(value) : String(value ?? '').trim()))
   const n = parseNumber(text)
@@ -585,7 +585,7 @@ function NumberInput({ value, onChange }: { value: PropertyData; onChange: (v: P
         inputMode={DECIMAL_KEYS}
         autoComplete="off"
         maxLength={100}
-        aria-label={tr('Value')}
+        aria-label={label ?? tr('Value')}
         aria-invalid={(wrong && told) || undefined}
         aria-describedby={wrong && told ? hint : undefined}
         onBlur={() => setTold(wrong)}

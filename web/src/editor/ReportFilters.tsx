@@ -6,7 +6,7 @@ import { ChevronDown, Plus, Search, X } from 'lucide-react'
 import { t as tr } from '../i18n'
 import { formatDateOnly } from '../api'
 import { Popover } from '../components/Popover'
-import { PropIcon } from '../components/PageProperties'
+import { NumberInput, PropIcon } from '../components/PageProperties'
 import { keepSelection } from './ReportPaging'
 import { find, isList, same, typeOf, valuesOf, type ReportRow } from './reportRows'
 
@@ -193,9 +193,12 @@ function FilterMenu({ rows, among, property, filter, label, onChange }: { rows: 
   const [search, setSearch] = useState('')
   const type = typeOf(rows, property)
   if (isRange(type)) {
+    const set = (end: 'from' | 'to', value: string) => onChange({ ...filter, [end]: value })
     const field = (end: 'from' | 'to', name: string) => (
-      <label className="small">{name}
-        <input className="input" type={type === 'date' ? 'date' : 'number'} step="any" value={filter[end] ?? ''} onChange={(e) => onChange({ ...filter, [end]: e.target.value })} onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault() }} />
+      <label className="small" onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault() }}>{name}
+        {type === 'date'
+          ? <input className="input" type="date" value={filter[end] ?? ''} onChange={(e) => set(end, e.target.value)} />
+          : <NumberInput label={name} value={filter[end] ? Number(filter[end]) : null} onChange={(v) => set(end, String(v ?? ''))} />}
       </label>
     )
     return <div className="view-menu-body filter-range">{field('from', type === 'date' ? tr('From') : tr('At least'))}{field('to', type === 'date' ? tr('To') : tr('At most'))}</div>
