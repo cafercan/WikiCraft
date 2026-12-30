@@ -14,7 +14,7 @@ import type { ReportPage } from './reportRows'
 export function RowMenu({ page, onCopied, onTrashed }: { page: ReportPage; onCopied: (id: string) => Promise<void>; onTrashed: (id: string) => void }) {
   const qc = useQueryClient()
   const toast = useToast()
-  const { button, menu, place, setPlace, open, style } = useFloatingMenu(220, 130)
+  const { button, menu, place, setPlace, open, style } = useFloatingMenu(240, 130)
   // (a disabled button would lose the focus)
   const [busy, setBusy] = useState(false)
   const full = useQuery({ queryKey: ['page', page.id], queryFn: () => api.get<Page>(`/pages/${page.id}`), enabled: open })
