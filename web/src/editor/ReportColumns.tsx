@@ -3,13 +3,14 @@
 
 import { useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, ChevronDown, Columns3, Eye, EyeOff, ListPlus, MoveHorizontal, RotateCcw, Save, Sigma } from 'lucide-react'
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, ChevronDown, Columns3, Eye, EyeOff, ListPlus, MoveHorizontal, Plus, RotateCcw, Save, Sigma } from 'lucide-react'
 import { t as tr } from '../i18n'
 import type { PropertyType } from '../api'
 import { Popover } from '../components/Popover'
 import { PropIcon } from '../components/PageProperties'
 import { useFloatingMenu } from '../components/floatingMenu'
 import { PickRow, placed, useReorder } from './PickRow'
+import { AddColumn, ColumnForm, type NewColumn } from './ReportAdd'
 import { keepSelection } from './ReportPaging'
 import { totalName, totalsFor, type Total, type Totals } from './reportTotals'
 import { find, nameFromList, nameInList, namesParam, type ReportRow, same, setFor, typeOf, valuesOf } from './reportRows'
@@ -85,6 +86,8 @@ export const parseWidths = (s: string | undefined): Widths => Object.fromEntries
 }))
 export const widthsParam = (widths: Widths) => Object.entries(widths).map(([name, px]) => `${nameInList(name)}:${px}`).join(', ')
 const MIN_WIDTH = 60
+/** of the button for one more column */
+const ADD_WIDTH = '36px'
 
 /** How many characters wide each column is at least: as its longest value, up to a point. The
  *  columns share the rest of the page; when there is none, the table scrolls sideways. */
@@ -117,13 +120,15 @@ export interface ColumnActions {
   /** what the values are, for what can be worked out */
   totalType: (col: string) => PropertyType | undefined
   onTotal: (col: string, total?: Total) => void
+  /** for a property that becomes one more column */
+  newColumn?: NewColumn
   /** back to the columns of the view */
   onReset?: () => void
 }
 
 /** The widths of a table: as its values need, until one was chosen. From then on the last column has
  *  the rest of the page. */
-export function useWidths(columns: string[], chars: ReturnType<typeof columnWidths>, widths: Widths, onWidths: (widths: Widths) => void) {
+export function useWidths(columns: string[], chars: ReturnType<typeof columnWidths>, widths: Widths, onWidths: (widths: Widths) => void, more = false) {
   const row = useRef<HTMLTableRowElement>(null)
   // while one is dragged: all of them before that, and now
   const before = useRef<Widths>({})
@@ -139,7 +144,7 @@ export function useWidths(columns: string[], chars: ReturnType<typeof columnWidt
   // own, or the table would not fit the page any more when another gets wider
   const start = (col: string | null) => {
     const key = (col ?? TITLE).toLowerCase()
-    before.current = Object.fromEntries([...row.current!.cells].flatMap((cell, i) => {
+    before.current = Object.fromEntries([...row.current!.cells].slice(0, all.length).flatMap((cell, i) => {
       const name = all[i].toLowerCase()
       return i < all.length - 1 || name === key ? [[name, Math.round(cell.getBoundingClientRect().width)]] : setFor(widths, name) ? [[name, widths[name]]] : []
     }))
@@ -159,8 +164,8 @@ export function useWidths(columns: string[], chars: ReturnType<typeof columnWidt
     fixed,
     /** about how wide a column is, for screen readers */
     of: (col: string | null, chars: number) => setFor(now, col ?? TITLE) ?? chars * 8 + 24,
-    style: fixed ? { tableLayout: 'fixed' as const, minWidth: `calc(${css.join(' + ')})` } : undefined,
-    cols: fixed && <colgroup>{css.map((w, i) => <col key={all[i]} style={i < all.length - 1 ? { width: w } : undefined} />)}</colgroup>,
+    style: fixed ? { tableLayout: 'fixed' as const, minWidth: `calc(${[...css, ...(more ? [ADD_WIDTH] : [])].join(' + ')})` } : undefined,
+    cols: fixed && <colgroup>{css.map((w, i) => <col key={all[i]} style={i < all.length - 1 ? { width: w } : undefined} />)}{more && <col style={{ width: ADD_WIDTH }} />}</colgroup>,
   }
 }
 
@@ -186,6 +191,7 @@ export function ColumnHeads({ title, columns, types, chars, sort, viewSort, sizi
             onHide={columns.length > 1 ? () => actions.onColumns(columns.filter((x) => x !== c)) : undefined}
           />
         ))}
+        {actions.newColumn && <AddColumn column={actions.newColumn} />}
       </tr>
     </thead>
   )
@@ -275,8 +281,9 @@ function ColumnHead({ name, col, type, width, sort, viewSort, sizing, drag, firs
 }
 
 /** Which columns to show, and in what order. */
-export function ColumnsMenu({ columns, known, onColumns, onReset }: { columns: string[]; known: string[]; onColumns: (columns: string[]) => void; onReset?: () => void }) {
+export function ColumnsMenu({ columns, known, onColumns, onReset, newColumn }: { columns: string[]; known: string[]; onColumns: (columns: string[]) => void; onReset?: () => void; newColumn?: NewColumn }) {
   const [open, setOpen] = useState(false)
+  const [adding, setAdding] = useState(false)
   const all = [...columns, ...known].filter((c, i, list) => list.findIndex((x) => same(x, c)) === i).map((name, i) => ({ name, on: i < columns.length }))
   const save = (next: typeof all) => {
     const shown = next.filter((c) => c.on).map((c) => c.name)
@@ -285,12 +292,15 @@ export function ColumnsMenu({ columns, known, onColumns, onReset }: { columns: s
   const drag = useReorder(all, save)
   return (
     <span className="columns-menu" ref={keepSelection}>
-      <Popover open={open} onOpen={setOpen} title={tr('Columns')} icon={<Columns3 size={15} />}>
+      <Popover open={open} onOpen={(o) => { setOpen(o); setAdding(false) }} title={tr('Columns')} icon={<Columns3 size={15} />}>
+        {adding && newColumn ? <ColumnForm column={newColumn} onDone={() => setAdding(false)} /> : <>
         {all.map((c, i) => (
           <PickRow key={c.name} name={c.name} on={c.on} onToggle={() => save(all.map((x) => (x === c ? { ...x, on: !x.on } : x)))} onMove={(by) => all[i + by] && save(placed(all, i, i + by))} drag={drag(i)}>{c.name}</PickRow>
         ))}
         {all.some((c) => !c.on) && <><div className="menu-sep" /><button className="menu-item" onClick={() => onColumns(all.map((c) => c.name))}><Eye size={15} aria-hidden="true" /> {tr('Show all')}</button></>}
         {onReset && <><div className="menu-sep" /><button className="menu-item" onClick={onReset}><RotateCcw size={15} aria-hidden="true" /> {tr('Columns as in the view')}</button></>}
+        {newColumn && <><div className="menu-sep" /><button className="menu-item" onClick={() => setAdding(true)}><Plus size={15} aria-hidden="true" /> {tr('New column…')}</button></>}
+        </>}
       </Popover>
     </span>
   )
