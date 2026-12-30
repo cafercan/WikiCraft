@@ -4,6 +4,8 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { BookmarkPlus, Braces, FileText, Paperclip, Sparkles, X } from 'lucide-react'
 import { api, formatDate, type SearchHit, type Space } from '../api'
+import { fileUrl } from '../components/FileMenu'
+import { FoundInFile } from '../components/FoundInFile'
 import { Spinner, useMe } from '../ui'
 
 interface Answer {
@@ -254,12 +256,19 @@ export default function SearchPage() {
         {results.isLoading && <Spinner />}
         {results.data && <div className="faint small" style={{ marginBottom: 8 }}>{t('{count} results', { count: results.data.length })}</div>}
         {results.data?.map((h) => (
-          <Link key={h.pageId} to={`/pages/${h.pageId}`} className="result" style={{ marginBottom: 4 }}>
-            <div className="r-title">{h.title}</div>
-            <div className="faint small">{h.spaceName}</div>
-            {/* server-generated snippet: escaped text + <b> highlights */}
-            <div className="r-snippet" dangerouslySetInnerHTML={{ __html: h.snippet }} />
-          </Link>
+          <div key={h.pageId} style={{ marginBottom: 4 }}>
+            <Link to={`/pages/${h.pageId}`} className="result">
+              <div className="r-title">{h.title}</div>
+              <div className="faint small">{h.spaceName}</div>
+              {/* server-generated snippet: escaped text + <b> highlights */}
+              {h.inPage && <div className="r-snippet" dangerouslySetInnerHTML={{ __html: h.snippet }} />}
+            </Link>
+            {h.files.map((f) => (
+              <a key={f.id} href={fileUrl(f)} target="_blank" rel="noopener noreferrer" className="result result-file">
+                <FoundInFile file={f} />
+              </a>
+            ))}
+          </div>
         ))}
       </div>
     </div>

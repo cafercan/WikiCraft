@@ -17,7 +17,8 @@ Mac) in the app for the keyboard shortcuts.
   It matches other forms of a word in the workspace's language (*Seiten* finds *Seite*), ignores
   accents (*cafe* finds *Café*), forgives typos in words the wiki doesn't contain, finds Chinese,
   Japanese and Korean text, and completes the last word as you type. `"quotes"` search a phrase,
-  `OR` either word, `-word` leaves pages with it out.
+  `OR` either word, `-word` leaves pages with it out. When the words are in an attached file, the
+  result names the file and shows the text around them.
 - **Query** (Search → *Query*) finds pages with Confluence's query language (CQL), e.g.
   `space = ENG and label in (runbook, on-call) and lastModified > now("-30d") order by title`.
   Fields: `space`, `space.title`, `title`, `text`, `label`, `type` (page, blogpost, folder),

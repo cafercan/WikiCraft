@@ -352,6 +352,10 @@ export interface SearchHit {
   snippet: string
   spaceKey: string
   spaceName: string
+  /** false: the words are only in the files below, not in the page's title or text */
+  inPage: boolean
+  /** attached files the words were found in */
+  files: { id: string; filename: string; snippet: string }[]
 }
 
 export interface PageListItem {

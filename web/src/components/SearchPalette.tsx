@@ -5,6 +5,7 @@ import { useQuery } from '@tanstack/react-query'
 import { FileText, Clock, CornerDownLeft } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { api, type PageListItem, type SearchHit } from '../api'
+import { FoundInFile } from './FoundInFile'
 
 /** Something the palette can do besides opening a page ("Create page", "Go to My tasks", …). */
 export interface PaletteAction {
@@ -17,7 +18,7 @@ export interface PaletteAction {
   run: () => void
 }
 
-type Item = { kind: 'page'; id: string; title: string; sub: string; snippet?: string } | { kind: 'action'; action: PaletteAction }
+type Item = { kind: 'page'; id: string; title: string; sub: string; snippet?: string; files?: SearchHit['files'] } | { kind: 'action'; action: PaletteAction }
 
 function matches(a: PaletteAction, q: string): boolean {
   const hay = `${a.label} ${a.keywords ?? ''} ${a.hint ?? ''}`.toLowerCase()
@@ -46,7 +47,7 @@ export default function SearchPalette({ onClose, actions = [] }: { onClose: () =
   const pages: Item[] = actionsOnly
     ? []
     : debounced
-      ? (results.data ?? []).map((h) => ({ kind: 'page' as const, id: h.pageId, title: h.title, sub: h.spaceName, snippet: h.snippet }))
+      ? (results.data ?? []).map((h) => ({ kind: 'page' as const, id: h.pageId, title: h.title, sub: h.spaceName, snippet: h.inPage ? h.snippet : undefined, files: h.files }))
       : (recent.data?.viewed ?? []).slice(0, 8).map((p) => ({ kind: 'page' as const, id: p.id, title: p.title, sub: p.spaceName }))
   const items: Item[] = [...matchingActions.map((a) => ({ kind: 'action' as const, action: a })), ...pages]
   useEffect(() => setSel(0), [debounced, actionsOnly])
@@ -110,6 +111,7 @@ export default function SearchPalette({ onClose, actions = [] }: { onClose: () =
                     </div>
                     {/* snippet HTML is produced by the server's search engine and contains only escaped text + <b> */}
                     {it.snippet && <div className="r-snippet" dangerouslySetInnerHTML={{ __html: it.snippet }} />}
+                    {it.files?.map((f) => <div key={f.id} className="palette-file"><FoundInFile file={f} /></div>)}
                   </a>
                 )}
               </div>

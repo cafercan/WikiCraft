@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
@@ -90,6 +90,75 @@ pub struct SearchResult {
     pub space_key: String,
     pub space_name: String,
     pub score: f32,
+    /// the query's words (or some of them) are in the page's title or text, not only in a file
+    pub in_page: bool,
+    /// attached files the words were found in
+    pub files: Vec<FileMatch>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileMatch {
+    pub id: Uuid,
+    pub filename: String,
+    /// HTML with `<b>` highlights; empty when only the name matches
+    pub snippet: String,
+}
+
+/// How many files of a page a search result names.
+const FILES_PER_HIT: usize = 3;
+
+/// Adds the attached files that made a page a hit: those with all words of the query, or with one
+/// the page itself doesn't have.
+async fn add_files(state: &AppState, q: &str, mut hits: Vec<SearchResult>) -> ApiResult<Vec<SearchResult>> {
+    let ids: Vec<Uuid> = hits.iter().map(|h| h.page_id).collect();
+    // as much of a file's text as the index has
+    let files: Vec<(Uuid, Uuid, String, String)> = sqlx::query_as(
+        "SELECT page_id, id, filename, coalesce(left(text_content, 20000), '') FROM attachments
+         WHERE page_id = ANY($1) AND deleted_at IS NULL ORDER BY lower(filename), id LIMIT 2000",
+    )
+    .bind(&ids)
+    .fetch_all(&state.db)
+    .await?;
+    if files.is_empty() {
+        return Ok(hits);
+    }
+    let with_files: Vec<Uuid> = files.iter().map(|f| f.0).collect();
+    let texts: HashMap<Uuid, String> = sqlx::query_as::<_, (Uuid, String)>("SELECT id, title || E'\n' || text_content FROM pages WHERE id = ANY($1)")
+        .bind(&with_files)
+        .fetch_all(&state.db)
+        .await?
+        .into_iter()
+        .collect();
+    let mut finder = state.search.word_finder(q);
+    tokio::task::spawn_blocking(move || {
+        if finder.is_empty() {
+            return hits;
+        }
+        let mut by_page: HashMap<Uuid, Vec<(Uuid, String, String)>> = HashMap::new();
+        for (page, id, filename, text) in files {
+            by_page.entry(page).or_default().push((id, filename, text));
+        }
+        for h in &mut hits {
+            let (Some(files), Some(text)) = (by_page.remove(&h.page_id), texts.get(&h.page_id)) else { continue };
+            let in_page: HashSet<usize> = finder.find(text).iter().map(|f| f.word).collect();
+            for (id, filename, text) in files {
+                let found = finder.find(&text);
+                let mut words: HashSet<usize> = found.iter().map(|f| f.word).collect();
+                words.extend(finder.find(&filename).iter().map(|f| f.word));
+                if words.len() == finder.len() || words.iter().any(|w| !in_page.contains(w)) {
+                    h.files.push(FileMatch { id, filename, snippet: crate::search::excerpt(&text, &found) });
+                    if h.files.len() == FILES_PER_HIT {
+                        break;
+                    }
+                }
+            }
+            h.in_page = h.files.is_empty() || !in_page.is_empty();
+        }
+        hits
+    })
+    .await
+    .map_err(|e| ApiError::Internal(e.into()))
 }
 
 pub async fn search(State(state): State<AppState>, MaybeUser(user): MaybeUser, Query(q): Query<SearchQuery>) -> ApiResult<Json<Vec<SearchResult>>> {
@@ -97,7 +166,8 @@ pub async fn search(State(state): State<AppState>, MaybeUser(user): MaybeUser, Q
     let limit = q.limit.unwrap_or(20).clamp(1, 100);
     let filtered = q.kind.is_some() || q.label.is_some() || q.contributor.is_some() || q.days.is_some();
     if !filtered {
-        return Ok(Json(visible_hits(&state, &p, &q.q, q.space.as_deref(), limit).await?));
+        let hits = visible_hits(&state, &p, &q.q, q.space.as_deref(), limit).await?;
+        return Ok(Json(add_files(&state, &q.q, hits).await?));
     }
     // filters narrow the ranked hits: look further down the ranking first
     let hits = visible_hits(&state, &p, &q.q, q.space.as_deref(), 100).await?;
@@ -119,7 +189,8 @@ pub async fn search(State(state): State<AppState>, MaybeUser(user): MaybeUser, Q
     .await?
     .into_iter()
     .collect();
-    Ok(Json(hits.into_iter().filter(|h| keep.contains(&h.page_id)).take(limit).collect()))
+    let hits = hits.into_iter().filter(|h| keep.contains(&h.page_id)).take(limit).collect();
+    Ok(Json(add_files(&state, &q.q, hits).await?))
 }
 
 /// Full-text hits for `query` among the pages `p` may see (optionally in one space).
@@ -173,6 +244,8 @@ pub async fn hits_in(state: &AppState, p: &Principal, query: &str, spaces: &[(Sp
                 space_key: s.map(|s| s.key.clone()).unwrap_or_default(),
                 space_name: s.map(|s| s.name.clone()).unwrap_or_default(),
                 score: h.score,
+                in_page: true,
+                files: vec![],
             }
         })
         .collect();
