@@ -1,5 +1,5 @@
 import { t as tr } from '../i18n'
-import { useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -8,6 +8,7 @@ import { api, can, formatDateOnly, type Attachment, type Page, type PageProperty
 import { Avatar, useToast } from '../ui'
 import { FileMenu, fileUrl } from './FileMenu'
 import { autoColor, chosenColor } from '../labelColors'
+import { editableNumber, parseNumber } from '../number'
 import { Popover } from './Popover'
 import { PropertyOptions } from './PropertyOptions'
 
@@ -329,6 +330,7 @@ export function PageProperties({ page, canEdit, adding, onAddingDone }: { page: 
 /** Changes a property where it is shown: in the panel of the page, or in the cell of a report. Enter, Tab and a click elsewhere save, Escape
  *  doesn't. It is outside the table, which would cut it off where it scrolls. */
 export function CellEditor({ cell, page, name, type, initial, suggestions, colorOf, onOptions, onSave, onClose }: { cell: HTMLElement; page: string; name: string; type: PropertyType; initial?: PageProperty; suggestions: string[]; colorOf: ColorOf; onOptions?: () => void; onSave: (value: PropertyData) => Promise<boolean>; onClose: () => void }) {
+  const toast = useToast()
   const box = useRef<HTMLDivElement>(null)
   const [value, setValue] = useState<PropertyData>(initial?.value ?? null)
   const [label, setLabel] = useState(initial?.label ?? null)
@@ -340,8 +342,11 @@ export function CellEditor({ cell, page, name, type, initial, suggestions, color
     if (busy.current || uploading.current) return false
     const input = box.current?.querySelector('input')
     // half a number or date, or a name nobody was picked for: no value to save
-    if (input?.validity.badInput || (v === null && (type === 'user' || type === 'page') && input?.value.trim())) {
-      if (leaving) onClose()
+    if (unread(box.current) || (v === null && (type === 'user' || type === 'page') && input?.value.trim())) {
+      if (leaving) {
+        if (type === 'number') toast(tr('“{value}” is not a number. The value was not changed.', { value: input?.value.trim() }))
+        onClose()
+      }
       return leaving
     }
     const next = v === '' || (Array.isArray(v) && !v.length) ? null : v
@@ -470,6 +475,7 @@ function PropertyEditor({
   const [label, setLabel] = useState<string | null>(initial?.label ?? null)
   const [busy, setBusy] = useState(false)
   const [uploading, setUploading] = useState(false)
+  const box = useRef<HTMLDivElement>(null)
   const keyRef = useRef<HTMLInputElement>(null)
   useEffect(() => keyRef.current?.focus(), [])
   const use = uses.find((u) => u.key.toLowerCase() === key.trim().toLowerCase())
@@ -487,13 +493,20 @@ function PropertyEditor({
     } else if (Array.isArray(value)) {
       setValue(value.join(', ') || null)
     } else if (value !== null && t !== 'number' && typeof value === 'number') {
-      setValue(String(value))
+      setValue(editableNumber(value))
     }
     setType(t)
   }
   const duplicate = taken.includes(key.trim().toLowerCase())
   const submit = async () => {
     if (!key.trim() || duplicate || busy || uploading) return
+    const wrong = unread(box.current)
+    if (wrong) {
+      wrong.focus()
+      // half a date: the browser says what is missing
+      if (wrong.validity.badInput) wrong.reportValidity()
+      return
+    }
     setBusy(true)
     const ok = await onSave({ key: key.trim(), type, value: value === '' ? null : value, label })
     if (!ok) setBusy(false)
@@ -509,7 +522,7 @@ function PropertyEditor({
   }
   const listId = useMemo(() => `prop-keys-${Math.random().toString(36).slice(2)}`, [])
   return (
-    <div className="page-prop-editor" onKeyDown={onKeyDown}>
+    <div className="page-prop-editor" ref={box} onKeyDown={onKeyDown}>
       <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
         <input
           ref={keyRef}
@@ -538,6 +551,56 @@ function PropertyEditor({
         <button className="btn btn-sm" onClick={onCancel}>{tr('Cancel')}</button>
       </div>
     </div>
+  )
+}
+
+/** The input whose text is no value: half a date, or a number that can't be read. */
+const unread = (box: HTMLElement | null) => [...(box?.querySelectorAll('input') ?? [])].find((i) => i.validity.badInput || i.validity.customError)
+
+/** The keypad for decimals has no minus on iPhones and iPads. */
+const DECIMAL_KEYS = /iP(hone|ad|od)|Mac.*Mobile/.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.userAgent)) ? undefined : 'decimal'
+
+/** A number with a comma or a point. The value stays the last one that could be read. */
+function NumberInput({ value, onChange }: { value: PropertyData; onChange: (v: PropertyData) => void }) {
+  const input = useRef<HTMLInputElement>(null)
+  const [text, setText] = useState(() => (typeof value === 'number' ? editableNumber(value) : String(value ?? '').trim()))
+  const n = parseNumber(text)
+  const wrong = !!text.trim() && n === null
+  useEffect(() => input.current?.setCustomValidity(wrong ? tr('This is not a number.') : ''), [wrong])
+  // a text that became a number when the type was changed
+  useEffect(() => { if (n !== null && value !== n) onChange(n) }, [])
+  // not while it is typed: 1,234,567 is none before its last digit
+  const [told, setTold] = useState(false)
+  useEffect(() => {
+    if (!wrong) return setTold(false)
+    const t = setTimeout(() => setTold(true), 1000)
+    return () => clearTimeout(t)
+  }, [text, wrong])
+  const hint = useId()
+  return (
+    <>
+      <input
+        ref={input}
+        className="input"
+        inputMode={DECIMAL_KEYS}
+        autoComplete="off"
+        maxLength={100}
+        aria-label={tr('Value')}
+        aria-invalid={(wrong && told) || undefined}
+        aria-describedby={wrong && told ? hint : undefined}
+        onBlur={() => setTold(wrong)}
+        onKeyDown={(e) => { if (e.key === 'Enter') setTold(wrong) }}
+        value={text}
+        onChange={(e) => {
+          const typed = e.target.value
+          const read = parseNumber(typed)
+          setText(typed)
+          if (!typed.trim()) onChange(null)
+          else if (read !== null) onChange(read)
+        }}
+      />
+      {wrong && told && <div id={hint} className="small" role="alert" style={{ color: 'var(--danger)', marginTop: 4 }}>{tr('This is not a number.')}</div>}
+    </>
   )
 }
 
@@ -577,7 +640,7 @@ export function ValueInput({
   const str = value === null ? '' : String(value)
   switch (type) {
     case 'number':
-      return <input className="input" type="number" step="any" aria-label={tr('Value')} value={str} onChange={(e) => onChange(e.target.value === '' ? null : e.target.value)} />
+      return <NumberInput value={value} onChange={onChange} />
     case 'date':
       return <input className="input" type="date" aria-label={tr('Value')} style={{ width: 180 }} value={str} onChange={(e) => onChange(e.target.value || null)} />
     case 'url':
