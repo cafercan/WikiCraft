@@ -27,6 +27,8 @@ Mac) in the app for the keyboard shortcuts.
   parentheses; functions `currentUser()`, `currentSpace()`, `now("-7d")`, `startOfDay()`,
   `startOfWeek("-1")`, `startOfMonth()`, `startOfYear()` and `endOf…()` (dates in UTC). Content
   by label blocks imported from Confluence run their CQL the same way.
+- **Hide the sidebar** with the button at the left end of the top bar (or `Ctrl \`) to give the page
+  its room; the same button brings it back. This browser remembers it.
 - **Star** pages and spaces you use often: they come first in the sidebar and the space
   directory.
 - **Folders** group pages without content of their own; create one with the folder icon in the

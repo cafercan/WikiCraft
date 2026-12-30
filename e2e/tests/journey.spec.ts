@@ -489,6 +489,23 @@ test('opening a page from the tree expands its child pages, unless the profile s
   await ctx.close()
 })
 
+test('the sidebar can be hidden, and stays so after a reload', async ({ browser }) => {
+  const ctx = await browser.newContext({ storageState: ownerState })
+  const page = await ctx.newPage()
+  await page.goto(pageUrl)
+  const sidebar = page.locator('.sidebar')
+  await expect(sidebar).toBeVisible()
+  await page.getByRole('button', { name: 'Hide the sidebar' }).click()
+  await expect(sidebar).toBeHidden()
+  expect((await page.locator('.main').boundingBox())!.x).toBe(0)
+  await page.reload()
+  await expect(page.locator('.main')).toBeVisible()
+  await expect(sidebar).toBeHidden()
+  await page.keyboard.press('Control+\\')
+  await expect(sidebar).toBeVisible()
+  await ctx.close()
+})
+
 test('whiteboards open directly from Create and the page tree', async ({ browser }) => {
   const ctx = await browser.newContext({ storageState: ownerState })
   const page = await ctx.newPage()
