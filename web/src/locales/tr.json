@@ -34,6 +34,7 @@
  "“{title}” doesn't exist yet": "“{title}” henüz yok",
  "“{title}”: the link must be a web address (https://…) or a path in this wiki (/pages/…)": "“{title}”: bağlantı bir web adresi (https://…) veya bu wiki içinde bir yol (/pages/…) olmalıdır",
  "“{to}” is already in use. Turn “{name}” into “{to}”? Pages that change: {count}. The two can’t be told apart afterwards.": "“{to}” zaten kullanılıyor. “{name}”, “{to}” olsun mu? Değişecek sayfa: {count}. Sonrasında ikisi birbirinden ayırt edilemez.",
+ "“{value}” is not a number. The value was not changed.": "“{value}” bir sayı değil. Değer değiştirilmedi.",
  "“{value}” isn't a date (YYYY-MM-DD)": "“{value}” geçerli bir tarih değil (YYYY-AA-GG)",
  "(.zip). Both the classic XML format (Server/Data Center, older Cloud) and the new Cloud CSV format are supported. Pages, hierarchy, history, attachments, comments (including inline comments), labels, restrictions and authors are imported; links and mentions are rewritten. Run an analysis first to see what will be imported.": "(.zip) yükleyin. Hem klasik XML biçimi (Server/Data Center, eski Cloud) hem de yeni Cloud CSV biçimi desteklenir. Sayfalar, hiyerarşi, geçmiş, ekler, yorumlar (satır içi yorumlar dahil), etiketler, kısıtlamalar ve yazarlar içe aktarılır; bağlantılar ve bahsetmeler yeniden yazılır. Nelerin aktarılacağını görmek için önce bir analiz çalıştırın.",
  "({count} pages waiting)": {
@@ -1952,6 +1953,7 @@
  "This folder is empty.": "Bu klasör boş.",
  "This imported author is someone who has an account: move their pages, comments and mentions to it": "İçe aktarılan bu yazarın bir hesabı var: sayfalarını, yorumlarını ve bahsetmelerini o hesaba taşı",
  "this invitation was already used": "bu davet zaten kullanılmış",
+ "This is not a number.": "Bu bir sayı değil.",
  "This is the home page of the space “{space}”. Rename the space to “{title}” too?": "Bu, “{space}” alanının ana sayfası. Alanın adı da “{title}” olarak değiştirilsin mi?",
  "this job has already finished": "bu iş zaten bitmiş",
  "This kind of address can’t be linked. Use a web, e-mail or phone address.": "Bu tür bir adrese bağlantı verilemez. Web adresi, e-posta veya telefon numarası kullanın.",

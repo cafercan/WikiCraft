@@ -2935,6 +2935,87 @@ test('a file property holds files of the page, uploaded or picked in the panel a
   await ctx.close()
 })
 
+test('a number is typed with a comma or a point, and everyone sees it as in their language', async ({ browser }) => {
+  const headers = { 'x-wikicraft': '1' }
+  // (Dutch browsers have a comma, and the wiki is in English there)
+  const english = await browser.newContext({ storageState: ownerState, locale: 'en-US' })
+  const dutch = await browser.newContext({ storageState: ownerState, locale: 'nl-NL' })
+  const create = async (title: string, parentId?: string) => {
+    const r = await english.request.post('/api/pages', { headers, data: { spaceKey: 'PRODUCT', title, parentId, markdown: title } })
+    expect(r.status()).toBe(201)
+    return (await r.json()).id as string
+  }
+  const parent = await create('Weights')
+  const id = await create('Parcel', parent)
+  await english.request.put(`/api/pages/${id}/properties`, { headers, data: { properties: [{ key: 'Weight', type: 'number', value: 7 }] } })
+  await english.request.put(`/api/pages/${parent}/content`, { headers, data: { content: { type: 'doc', content: [{ type: 'macro', attrs: { name: 'detailssummary', params: { parent: '@self', headings: 'Weight' } } }] } } })
+  const saved = async () => (await (await english.request.get(`/api/pages/${id}/properties`)).json()).properties[0].value
+  const open = async (ctx: BrowserContext) => {
+    const page = await ctx.newPage()
+    await page.goto(`/pages/${parent}`)
+    const cell = page.locator('[data-macro="detailssummary"] .table-row', { hasText: 'Parcel' }).locator('td').nth(1)
+    await expect(cell).toBeVisible({ timeout: 20_000 })
+    const input = page.locator('.cell-editor').getByLabel('Value')
+    const type = async (text: string) => {
+      await cell.click()
+      await input.fill('')
+      await input.pressSequentially(text)
+      await input.press('Enter')
+    }
+    return { page, cell, input, type }
+  }
+
+  const en = await open(english)
+  for (const [text, value, shown] of [['1,5', 1.5, '1.5'], ['2.5', 2.5, '2.5'], ['1.234,5', 1234.5, '1,234.5'], ['1,200', 1200, '1,200']] as const) {
+    await en.type(text)
+    await expect(en.cell).toHaveText(shown)
+    await expect.poll(saved).toBe(value)
+  }
+  const nl = await open(dutch)
+  await expect(nl.cell).toHaveText('1.200')
+  for (const [text, value, shown] of [['1.5', 1.5, '1,5'], ['1.300', 1300, '1.300'], ['1234,5', 1234.5, '1.234,5']] as const) {
+    await nl.type(text)
+    await expect(nl.cell).toHaveText(shown)
+    await expect.poll(saved).toBe(value)
+  }
+  await nl.cell.click()
+  await expect(nl.input).toHaveValue('1234,5')
+  await nl.page.keyboard.press('Escape')
+  await en.page.reload()
+  await expect(en.cell).toHaveText('1,234.5', { timeout: 20_000 })
+
+  // what is no number is not saved, and says so
+  await en.type('12abc')
+  await expect(en.page.locator('.cell-editor').getByRole('alert')).toHaveText('This is not a number.')
+  await en.page.locator('h1, .page-title').first().click()
+  await expect(en.page.locator('.cell-editor')).toHaveCount(0)
+  await expect(en.page.getByText('“12abc” is not a number. The value was not changed.')).toBeVisible()
+  await expect(en.cell).toHaveText('1,234.5')
+  expect(await saved()).toBe(1234.5)
+  // and it can be emptied
+  await en.type('')
+  await expect.poll(saved).toBe(null)
+
+  // a text that becomes a number is read in the same way
+  await english.request.put(`/api/pages/${id}/properties`, { headers, data: { properties: [{ key: 'Weight', type: 'text', value: '1.200' }] } })
+  await nl.page.goto(`/pages/${id}`)
+  await nl.page.getByRole('button', { name: 'Weight', exact: true }).click()
+  await nl.page.getByRole('button', { name: 'Edit name and type' }).click()
+  const form = nl.page.locator('.page-prop-editor')
+  await form.getByLabel('Property type').selectOption('number')
+  await expect(form.getByLabel('Value')).toHaveValue('1.200')
+  await form.getByLabel('Value').fill('12abc')
+  await form.getByRole('button', { name: 'Save' }).click()
+  await expect(form.getByRole('alert')).toHaveText('This is not a number.')
+  await form.getByLabel('Value').fill('1.200')
+  await form.getByRole('button', { name: 'Save' }).click()
+  await expect(form).toHaveCount(0)
+  await expect.poll(saved).toBe(1200)
+
+  await english.close()
+  await dutch.close()
+})
+
 test('properties are changed in the cells of a report, and pages added below it', async ({ browser }) => {
   const ctx = await browser.newContext({ storageState: ownerState })
   const headers = { 'x-wikicraft': '1' }

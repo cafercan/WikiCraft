@@ -34,6 +34,7 @@
  "“{title}” doesn't exist yet": "„{title}“ existiert noch nicht",
  "“{title}”: the link must be a web address (https://…) or a path in this wiki (/pages/…)": "„{title}“: Der Link muss eine Webadresse (https://…) oder ein Pfad in diesem Wiki (/pages/…) sein",
  "“{to}” is already in use. Turn “{name}” into “{to}”? Pages that change: {count}. The two can’t be told apart afterwards.": "„{to}“ wird schon verwendet. „{name}“ zu „{to}“ machen? Seiten, die sich ändern: {count}. Danach lassen sich die beiden nicht mehr unterscheiden.",
+ "“{value}” is not a number. The value was not changed.": "„{value}“ ist keine Zahl. Der Wert wurde nicht geändert.",
  "“{value}” isn't a date (YYYY-MM-DD)": "„{value}“ ist kein Datum (JJJJ-MM-TT)",
  "(.zip). Both the classic XML format (Server/Data Center, older Cloud) and the new Cloud CSV format are supported. Pages, hierarchy, history, attachments, comments (including inline comments), labels, restrictions and authors are imported; links and mentions are rewritten. Run an analysis first to see what will be imported.": "(.zip) hoch. Unterstützt werden sowohl das klassische XML-Format (Server/Data Center, ältere Cloud) als auch das neue Cloud-CSV-Format. Seiten, Hierarchie, Verlauf, Anhänge, Kommentare (einschließlich Inline-Kommentaren), Labels, Einschränkungen und Autoren werden importiert; Links und Erwähnungen werden umgeschrieben. Führe zuerst eine Analyse durch, um zu sehen, was importiert wird.",
  "({count} pages waiting)": {
@@ -1949,6 +1950,7 @@
  "This folder is empty.": "Dieser Ordner ist leer.",
  "This imported author is someone who has an account: move their pages, comments and mentions to it": "Dieser importierte Autor hat ein Konto: Seiten, Kommentare und Erwähnungen dorthin übertragen",
  "this invitation was already used": "diese Einladung wurde bereits verwendet",
+ "This is not a number.": "Das ist keine Zahl.",
  "This is the home page of the space “{space}”. Rename the space to “{title}” too?": "Das ist die Startseite des Bereichs „{space}“. Den Bereich auch in „{title}“ umbenennen?",
  "this job has already finished": "dieser Auftrag ist bereits abgeschlossen",
  "This kind of address can’t be linked. Use a web, e-mail or phone address.": "Diese Art von Adresse kann nicht verlinkt werden. Nimm eine Web-, E-Mail- oder Telefonadresse.",
