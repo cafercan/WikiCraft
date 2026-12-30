@@ -34,6 +34,7 @@
  "“{title}” doesn't exist yet": "« {title} » n’existe pas encore",
  "“{title}”: the link must be a web address (https://…) or a path in this wiki (/pages/…)": "« {title} » : le lien doit être une adresse web (https://…) ou un chemin dans ce wiki (/pages/…)",
  "“{to}” is already in use. Turn “{name}” into “{to}”? Pages that change: {count}. The two can’t be told apart afterwards.": "« {to} » est déjà utilisé. Remplacer « {name} » par « {to} » ? Pages modifiées : {count}. Il ne sera plus possible de les distinguer ensuite.",
+ "“{value}” is not a number. The value was not changed.": "« {value} » n’est pas un nombre. La valeur n’a pas été modifiée.",
  "“{value}” isn't a date (YYYY-MM-DD)": "« {value} » n’est pas une date (AAAA-MM-JJ)",
  "(.zip). Both the classic XML format (Server/Data Center, older Cloud) and the new Cloud CSV format are supported. Pages, hierarchy, history, attachments, comments (including inline comments), labels, restrictions and authors are imported; links and mentions are rewritten. Run an analysis first to see what will be imported.": "(.zip). L’ancien format XML (Server/Data Center, ancien Cloud) et le nouveau format CSV de Cloud sont tous deux pris en charge. Les pages, la hiérarchie, l’historique, les pièces jointes, les commentaires (y compris les commentaires en ligne), les étiquettes, les restrictions et les auteurs sont importés ; les liens et les mentions sont réécrits. Lancez d’abord une analyse pour voir ce qui sera importé.",
  "({count} pages waiting)": {
@@ -1989,6 +1990,7 @@
  "This folder is empty.": "Ce dossier est vide.",
  "This imported author is someone who has an account: move their pages, comments and mentions to it": "Cet auteur importé est une personne qui a un compte : transférer ses pages, commentaires et mentions vers ce compte",
  "this invitation was already used": "cette invitation a déjà été utilisée",
+ "This is not a number.": "Ce n’est pas un nombre.",
  "This is the home page of the space “{space}”. Rename the space to “{title}” too?": "C’est la page d’accueil de l’espace « {space} ». Renommer aussi l’espace en « {title} » ?",
  "this job has already finished": "ce traitement est déjà terminé",
  "This kind of address can’t be linked. Use a web, e-mail or phone address.": "Ce type d’adresse ne peut pas être utilisé comme lien. Utilisez une adresse web, e-mail ou un numéro de téléphone.",

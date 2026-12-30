@@ -145,7 +145,9 @@ size.
 Properties are typed fields above the page body: *Status*, *Owner*, *Due date* and so on. **More
 (…) → Add property** adds one; pick a type: text, select, multi-select, number, date, person, web
 address, page or files. A name already used in the space brings its type along, and select properties
-offer the values used before. A multi-select holds several values: Enter or a comma adds the one
+offer the values used before. A number can have a decimal comma or point:
+`1,5` and `1.5` are the same. Only a single one before three digits, as in `1.200`, is read as in the language of
+your browser, in which numbers are shown too. A multi-select holds several values: Enter or a comma adds the one
 you typed. A person property takes one person or several: search for a name and click it, or press
 Enter for the first one found. A files property holds one file or several: upload them there, drop them
 on it, or pick from the files already attached to the page. They are attachments of the page like any other.
