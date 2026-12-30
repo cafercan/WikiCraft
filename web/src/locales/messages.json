@@ -1692,6 +1692,7 @@
  "Show {count} more",
  "Show all",
  "Show an image by its URL",
+ "Show as a link: the text opens the image",
  "Show beside the page",
  "Show comments",
  "Show fewer",
