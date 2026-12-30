@@ -828,28 +828,42 @@ pub fn parse_conditions(s: &str) -> Vec<Condition> {
 }
 
 /// Whether a page's properties (key → display text) meet every condition. Numbers compare
-/// as numbers, everything else case-insensitively (ISO dates sort as text).
+/// as numbers, everything else case-insensitively (ISO dates sort as text). `=` and `!=`
+/// can have several values, `Status = Done | Waiting`: one of them is enough, and an empty one
+/// stands for pages without a value.
 pub fn matches(props: &[(String, String)], typed: &[Property], conds: &[Condition]) -> bool {
     conds.iter().all(|c| {
-        let v = props.iter().find(|(k, _)| k.eq_ignore_ascii_case(&c.key)).map(|(_, v)| v.as_str());
+        let key = c.key.to_lowercase();
+        let v = props.iter().find(|(k, _)| k.to_lowercase() == key).map(|(_, v)| v.as_str());
+        let several: Vec<&str> = if matches!(c.op, "=" | "!=") && c.value.contains('|') { c.value.split('|').map(str::trim).collect() } else { vec![] };
+        let or_none = several.contains(&"");
         let Some(v) = v.filter(|v| !v.is_empty()) else {
             // a missing value is only "not equal"
-            return (c.op == "!=" && !c.value.is_empty()) || (c.op == "=" && c.value.is_empty());
+            return (c.op == "!=" && !c.value.is_empty() && !or_none) || (c.op == "=" && (c.value.is_empty() || or_none));
         };
-        let (a, b) = (v.to_lowercase(), c.value.to_lowercase());
-        let ord = match (v.trim().parse::<f64>(), c.value.parse::<f64>()) {
+        let a = v.to_lowercase();
+        let compare = |value: &str| match (v.trim().parse::<f64>(), value.parse::<f64>()) {
             (Ok(x), Ok(y)) => x.partial_cmp(&y),
-            _ => Some(a.cmp(&b)),
+            _ => Some(a.cmp(&value.to_lowercase())),
         };
-        // a multi-select also equals each of its labels, and several persons each of them
-        let is = || {
-            let mut labels = typed.iter().filter(|t| t.key.eq_ignore_ascii_case(&c.key)).flat_map(Property::labels);
-            a == b || ord == Some(std::cmp::Ordering::Equal) || labels.any(|l| l.to_lowercase() == b)
+        let ord = compare(&c.value);
+        // the whole text is a value too: it can have a `|` itself
+        let any = |is: &dyn Fn(&str) -> bool| is(&c.value) || several.iter().any(|v| !v.is_empty() && is(v));
+        let typed = typed.iter().find(|t| t.key.to_lowercase() == key);
+        // a multi-select also equals each of its labels, several persons each of them, and a text
+        // like `Ann, Ben` each name in it
+        let labels: Vec<String> = match typed {
+            Some(t) if t.kind != "text" => t.labels().into_iter().map(str::to_lowercase).collect(),
+            _ => a.split(LABEL_SEPARATOR).map(|l| l.trim().to_string()).collect(),
+        };
+        let is = |value: &str| {
+            let b = value.to_lowercase();
+            a == b || compare(value) == Some(std::cmp::Ordering::Equal) || labels.contains(&b)
         };
         match c.op {
-            "=" => is(),
-            "!=" => !is(),
-            "~" => a.contains(&b),
+            "=" => any(&is),
+            "!=" => !any(&is),
+            "~" => a.contains(&c.value.to_lowercase()),
             "<" => ord == Some(std::cmp::Ordering::Less),
             "<=" => matches!(ord, Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)),
             ">" => ord == Some(std::cmp::Ordering::Greater),
@@ -963,6 +977,22 @@ mod tests {
         assert!(!matches(&page, &[], &parse_conditions("Phase = Beta")));
         assert!(matches(&page, &[], &parse_conditions("Phase =")), "empty means unset");
         assert!(!matches(&page, &[], &parse_conditions("Status =")));
+    }
+
+    #[test]
+    fn conditions_with_several_values() {
+        let page = props(&[("Status", "Done"), ("Effort", "12"), ("Team", "Ann Lee, Ben"), ("Code", "a | b")]);
+        let ok = |c: &str| matches(&page, &[], &parse_conditions(c));
+        assert!(ok("Status = Waiting | done"));
+        assert!(!ok("Status = Waiting | In progress"));
+        assert!(!ok("Status != Waiting | Done"));
+        assert!(ok("Status != Waiting | In progress"));
+        assert!(ok("Effort = 3 | 12.0"));
+        assert!(ok("Team = zoe | ben") && ok("Team = ann lee") && !ok("Team = ann"), "each name in a text");
+        assert!(ok("Phase = Beta | ") && !ok("Phase != Beta | "), "no value");
+        assert!(!ok("Phase = Beta | Gamma") && !ok("Status = Beta | "));
+        assert!(ok("Code = a | b") && ok("Code ~ a | b"), "a value can have the sign itself");
+        assert!(matches(&props(&[("Öncelik", "Yüksek")]), &[], &parse_conditions("öncelik = yüksek")));
     }
 
     #[test]

@@ -175,6 +175,13 @@ third time for the order that the view has; this changes the table for you only.
 of a board show their first 50 pages, and more with *Show more*. Print-outs and exports have all of them.
 A report looks at up to 2000 pages, and says so if there are more.
 
+A report with ten or more pages has a **search field** and **filters** for its readers. The search looks for all
+its words in the titles and in the properties that the report shows. A filter button lists the values of a property
+with the number of pages that have them; tick one or more, or enter a range for numbers and days. *Filter* adds a
+button for any other property. Filters are remembered in your browser and change nothing for others. While you edit
+the page, *Save for everyone* makes them the filter of the view. In *View settings → Filter*, one condition can have
+several values too: *Status is Done | Waiting*.
+
 As a **board**, the report has a column for each value of a property, such as *Status*. Drag a
 card to another column, or use its **…** menu, to give the page that value; this is only offered
 for pages you may edit. A property that holds several values (a multi-select, files, several persons, or text like `Ann,

@@ -52,9 +52,9 @@ export function ShowMore({ shown, of, onMore }: { shown: number; of: number; onM
   return <button className="board-add" ref={keepSelection} onClick={() => onMore(shown + AT_FIRST)}><ChevronDown size={14} aria-hidden="true" /> {tr('Show {count} more', { count: Math.min(AT_FIRST, of - shown) })}</button>
 }
 
-/** `count` rows, and `more` beyond the report's limit; not `complete`: there are more pages than
+/** `count` rows, filtered from `of`, and `more` beyond the report's limit; not `complete`: there are more pages than
  *  the server looks at. */
-export function ReportFooter({ count, more, complete, paged, size, page, onPage, onSize }: { count: number; more: number; complete: boolean; paged: boolean; size: number; page: number; onPage: (page: number) => void; onSize: (size: number) => void }) {
+export function ReportFooter({ count, of, more, complete, paged, size, page, onPage, onSize }: { count: number; of?: number; more: number; complete: boolean; paged: boolean; size: number; page: number; onPage: (page: number) => void; onSize: (size: number) => void }) {
   const box = useRef<HTMLDivElement>(null)
   const printing = usePrinting()
   const pages = Math.ceil(count / size)
@@ -71,6 +71,7 @@ export function ReportFooter({ count, more, complete, paged, size, page, onPage,
         {paged && pages > 1 && !printing
           ? tr('{from}–{to} of {count} pages', { from: page * size + 1, to: Math.min(count, (page + 1) * size), count })
           : tr('{count} pages', { count })}
+        {of !== undefined && <> · {tr('filtered from {count}', { count: of })}</>}
         {more > 0 && <> · {tr('{count} more match, beyond the limit of this report', { count: more })}</>}
         {!complete && <> · {tr('only the first {max} pages were looked at', { max: 2000 })}</>}
       </span>

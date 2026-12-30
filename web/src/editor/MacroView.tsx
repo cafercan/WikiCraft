@@ -9,29 +9,19 @@ import { Link, useNavigate } from 'react-router-dom'
 import { ArrowDown, ArrowLeft, ArrowUp, ArrowUpDown, CalendarRange, Check, CheckSquare, ChevronRight, CircleDot, Clock, Columns3, Download, ExternalLink, Eye, EyeOff, FilePlus2, FileText, GripVertical, List, ListFilter, ListTree, Milestone, MoreHorizontal, PanelRight, Paperclip, Pencil, Plus, Puzzle, Search, SlidersHorizontal, Table2, Tag, Trash2, X } from 'lucide-react'
 import TemplatePicker from '../components/TemplatePicker'
 import { useToast } from '../ui'
-import { api, formatBytes, formatDate, formatDateOnly, type Attachment, type Page, type PageProperty, type PropertyData, type PropertyType } from '../api'
+import { api, formatBytes, formatDate, formatDateOnly, type Attachment, type Page, type PropertyData, type PropertyType } from '../api'
 import { FileMenu, fileUrl } from '../components/FileMenu'
 import { CellEditor, PropertyValue, PropIcon, removeFile, setProperty } from '../components/PageProperties'
 import { PropertyOptions } from '../components/PropertyOptions'
 import { autoColor, chosenColor, COLOR_NAMES, LABEL_COLORS } from '../labelColors'
 import { Popover } from '../components/Popover'
 import { LineIcon, parseSymbol } from '../icons'
+import { conditionsWith, filterRows, ReportFilters, ReportSearch, searchRows, useReportFilters } from './ReportFilters'
+import { find, holdsSeveral, isList, parts, same, typeOf, valuesOf, type ReportPage, type ReportRow } from './reportRows'
 import { TableScrollbar } from './TableScrollbar'
 import { AT_FIRST, keepSelection, pagerSizes, ReportFooter, ShowMore, shownOf, usePrinting } from './ReportPaging'
 
 type Params = Record<string, string>
-
-interface ReportPage {
-  id: string
-  title: string
-  kind: string
-  icon?: string | null
-  spaceKey: string
-  spaceName: string
-  updatedAt: string
-  updatedByName: string | null
-  labels: string[]
-}
 
 export const LIVE_MACROS = new Set(['contentbylabel', 'recently-updated', 'detailssummary', 'content-report-table', 'tasks-report-macro', 'decisionreport', 'attachments', 'pagetree', 'livesearch', 'create-from-template', 'jira', 'jiraissues', 'roadmap'])
 
@@ -130,38 +120,8 @@ function PageList({ params, page, mode }: { params: Params; page: Page | undefin
   )
 }
 
-interface ReportRow {
-  page: ReportPage
-  properties: Record<string, string>
-  values?: Record<string, PageProperty>
-  /** the reader may edit the page */
-  canEdit?: boolean
-}
-
-/** A property by its name, in any case. */
-const find = <T,>(m: Record<string, T> | undefined, col: string): T | undefined => (m ? m[col] ?? Object.entries(m).find(([k]) => k.toLowerCase() === col.toLowerCase())?.[1] : undefined)
-
 function BoardTag({ text, color, dot }: { text: string; color?: string; dot?: boolean }) {
   return <span className="board-tag" data-color={color ?? autoColor(text)}>{dot && <i aria-hidden="true" />}{text}</span>
-}
-
-const parts = (text: string) => text.split(/,\s+/).map((p) => p.trim()).filter(Boolean)
-
-/** Is it a multi-select, a file property, or one with several persons on a page? */
-const holdsSeveral = (rows: ReportRow[], col: string) => rows.some((r) => ['multiselect', 'file'].includes(find(r.values, col)?.type ?? '') || find(r.values, col)?.people)
-
-/** Does this property hold lists: a multi-select, files, several persons, or text like `Ann, Ben`? */
-function isList(rows: ReportRow[], col: string) {
-  if (holdsSeveral(rows, col)) return true
-  let several = false
-  for (const r of rows) {
-    const kind = find(r.values, col)?.type
-    if (kind && kind !== 'text') return false
-    const all = parts(find(r.properties, col) ?? '')
-    if (all.some((p) => p.length > 60)) return false
-    several ||= all.length > 1
-  }
-  return several
 }
 
 /** The colour of a property's value, if a view of the report sets one. */
@@ -179,32 +139,17 @@ function ReportValue({ row, col, list, short, colors }: { row: ReportRow; col: s
   return prop && prop.value !== null ? <PropertyValue prop={prop} /> : <>{text}</>
 }
 
-const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
-
 /** Property types whose value a board can set. */
 const canHoldLabel = (type?: string) => type === 'select' || type === 'multiselect' || type === 'text'
 
 /** How the parameters name the column of pages without a value. */
 const NO_VALUE = '@none'
 
-/** The columns a page is in: one, or one for each label of a list. */
-function valuesOf(r: ReportRow, group: string, list: boolean) {
-  const text = find(r.properties, group) ?? ''
-  const prop = find(r.values, group)
-  // not from the text: a name can have a comma
-  if (text && prop?.type === 'file') return prop.files?.map((f) => f.filename) ?? [text]
-  if (text && prop?.type === 'user') return prop.people?.filter((name) => name !== null) ?? [text]
-  return list && text ? parts(text) : [text]
-}
-
 /** Adds a column at the end, but before the pages without a value when these are last. */
 function withColumn(columns: BoardColumn[], column: BoardColumn) {
   const end = columns.at(-1)?.name === '' ? columns.length - 1 : columns.length
   return [...columns.slice(0, end), column, ...columns.slice(end)]
 }
-
-/** The type the pages of a report give a property. */
-const typeOf = (rows: ReportRow[], col: string) => rows.map((r) => find(r.values, col)?.type).find(Boolean)
 
 /** Adds a page below `under`. A report lists only pages with properties, so it gets some, if empty. */
 async function addPage(under: Page, title: string, properties: { key: string; type: PropertyType; value: PropertyData }[]) {
@@ -252,11 +197,11 @@ function boardColumns(rows: ReportRow[], group: string, first: string[], unused?
   return columns
 }
 
-/** The groups a view shows, each with its rows. */
-function groupRows(rows: ReportRow[], group: string, first: string[], hidden: string[], hideEmpty: boolean, unused?: Unused) {
+/** The groups a view shows, each with its rows, of which only the `listed` ones. */
+function groupRows(rows: ReportRow[], listed: ReportRow[], group: string, first: string[], hidden: string[], hideEmpty: boolean, unused?: Unused) {
   const list = isList(rows, group)
   return boardColumns(rows, group, first, unused)
-    .map((c) => ({ ...c, rows: rows.filter((r) => valuesOf(r, group, list).some((v) => same(v, c.name))) }))
+    .map((c) => ({ ...c, rows: listed.filter((r) => valuesOf(r, group, list).some((v) => same(v, c.name))) }))
     .filter((c) => !hidden.some((h) => same(h, c.name || NO_VALUE)) && !(hideEmpty && !c.rows.length))
 }
 
@@ -348,7 +293,7 @@ function SortHead({ name, col, type, width, sort, onSort }: { name: string; col:
 /** A properties report as a board: a column for each value of the property `group`. Moving a
  *  card to another column gives its page that value. `first` orders the columns and can give
  *  them a colour (`Done:green`). */
-function PropertiesBoard({ rows, group, first, unused, hidden, hideEmpty, fields, colors, addUnder, onColumns, direct, onPreview, queryKey }: { rows: ReportRow[]; group: string; first: string[]; unused?: Unused; hidden: string[]; hideEmpty: boolean; fields: string[]; colors: LabelColors; addUnder?: Page; onColumns?: (columns: BoardColumn[]) => void; direct: boolean; onPreview: (page: ReportRow['page']) => void; queryKey: unknown[] }) {
+function PropertiesBoard({ rows, listed, group, first, unused, hidden, hideEmpty, fields, colors, addUnder, onAdded, onColumns, direct, onPreview, queryKey }: { rows: ReportRow[]; listed: ReportRow[]; group: string; first: string[]; unused?: Unused; hidden: string[]; hideEmpty: boolean; fields: string[]; colors: LabelColors; addUnder?: Page; onAdded: (id: string) => void; onColumns?: (columns: BoardColumn[]) => void; direct: boolean; onPreview: (page: ReportRow['page']) => void; queryKey: unknown[] }) {
   const qc = useQueryClient()
   const toast = useToast()
   const [over, setOver] = useState<string | null>(null)
@@ -366,7 +311,7 @@ function PropertiesBoard({ rows, group, first, unused, hidden, hideEmpty, fields
   const moveCol = (to: string) => {
     if (draggedCol !== null && draggedCol !== to) onColumns?.(placed(columns, names.indexOf(draggedCol), names.indexOf(to)))
   }
-  const shown = groupRows(rows, group, first, hidden, hideEmpty, unused)
+  const shown = groupRows(rows, listed, group, first, hidden, hideEmpty, unused)
   // people, linked pages and values from a table in the page can't be set by moving a card,
   // nor those of a page the reader can't edit
   const movable = (r: ReportRow) => {
@@ -394,7 +339,7 @@ function PropertiesBoard({ rows, group, first, unused, hidden, hideEmpty, fields
     if (!title.trim() || !addUnder) return
     try {
       const type = rows.map((r) => find(r.values, group)?.type).find(canHoldLabel) ?? 'select'
-      await addPage(addUnder, title.trim(), [{ key: group, type, value: value || null }])
+      onAdded(await addPage(addUnder, title.trim(), [{ key: group, type, value: value || null }]))
       qc.invalidateQueries({ queryKey: ['tree'] })
     } catch (e) {
       toast(e instanceof Error ? e.message : tr('error'))
@@ -481,7 +426,7 @@ function PageLink({ page, direct, onOpen, children, ...rest }: { page: ReportRow
 /** A properties report as a table. With a `group` it has a section for each value, which folds;
  *  what a reader folds is remembered in the browser under `memory`. `shown`: the rows of this page
  *  of the table, when it has no groups. */
-function PropertiesTable({ rows, shown, columns, title, group, groups, sort, onSort, colors, memory, addUnder, onAdded, direct, onPreview }: { rows: ReportRow[]; shown: ReportRow[]; columns: string[]; title: string; group: string; groups: ReturnType<typeof groupRows>; sort: Sort; onSort: (col: string | null) => void; colors: LabelColors; memory?: string; addUnder?: Page; onAdded: (id: string) => void; direct: boolean; onPreview: (page: ReportRow['page']) => void }) {
+function PropertiesTable({ rows, listed, shown, columns, title, group, groups, sort, onSort, colors, memory, addUnder, onAdded, direct, onPreview }: { rows: ReportRow[]; listed: ReportRow[]; shown: ReportRow[]; columns: string[]; title: string; group: string; groups: ReturnType<typeof groupRows>; sort: Sort; onSort: (col: string | null) => void; colors: LabelColors; memory?: string; addUnder?: Page; onAdded: (id: string) => void; direct: boolean; onPreview: (page: ReportRow['page']) => void }) {
   const qc = useQueryClient()
   const toast = useToast()
   const [editing, setEditing] = useState<{ row: ReportRow; col: string; cell: HTMLElement } | null>(null)
@@ -594,7 +539,7 @@ function PropertiesTable({ rows, shown, columns, title, group, groups, sort, onS
           ))}
         </tr>
       </thead>
-      {!group ? <tbody>{(printing ? rows : shown).map(line)}{addLine('')}</tbody> : groups.map((g) => {
+      {!group ? <tbody>{(printing ? listed : shown).map(line)}{addLine('')}</tbody> : groups.map((g) => {
         const most = printing ? g.rows.length : more[key(g.name)] ?? AT_FIRST
         const open = !closed.includes(key(g.name))
         return (
@@ -673,13 +618,18 @@ function PropertiesReport({ id, params, page, onParams }: { id?: string; params:
   // the reader's own choice of view, by name: others may add and move views
   const [active, setActive] = useState(() => (id && localStorage.getItem(`wc-view-${id}`)) || '')
   const at = Math.max(0, views.findIndex((v) => viewName(v) === active))
-  const open = (name: string) => {
-    if (name !== active) {
-      setFirstRow(0)
-      setOwnSort(null)
-    }
+  const remember = (name: string) => {
     setActive(name)
     if (id) localStorage.setItem(`wc-view-${id}`, name)
+  }
+  const open = (name: string) => {
+    if (name !== viewName(views[at])) {
+      setFirstRow(0)
+      setOwnSort(null)
+      setSearch('')
+      setFresh([])
+    }
+    remember(name)
   }
   const view = views[at]
   const spec = querySpec(params, page?.spaceKey)
@@ -706,13 +656,13 @@ function PropertiesReport({ id, params, page, onParams }: { id?: string; params:
     if (!document.activeElement || document.activeElement === document.body || document.activeElement.closest('.page-preview')) (opener.current as HTMLElement | null)?.focus({ preventScroll: true })
     setPreviewed(null)
   }
+  const toast = useToast()
+  const reportUrl = (where: string) => `/reports/properties?${qs({ labels: spec.labels.join(','), spaces: spec.spaces.join(','), where: where || undefined, parent, max, sort: 'title' })}`
   const queryKey = ['report-props', spec.labels, spec.spaces, where, parent, max]
   const q = useQuery({
     queryKey,
     queryFn: () =>
-      api.get<{ columns: string[]; rows: ReportRow[]; total: number; complete: boolean; otherFilter?: boolean }>(
-        `/reports/properties?${qs({ labels: spec.labels.join(','), spaces: spec.spaces.join(','), where: where || undefined, parent, max, sort: 'title' })}`,
-      ),
+      api.get<{ columns: string[]; rows: ReportRow[]; total: number; complete: boolean; otherFilter?: boolean }>(reportUrl(where)),
     enabled,
     // while another filter or view loads: settings changed meanwhile are saved with the known columns
     // (their rows are shown only if just the number of pages, last in the key, differs)
@@ -730,6 +680,25 @@ function PropertiesReport({ id, params, page, onParams }: { id?: string; params:
   const loaded = q.data?.rows
   // (the server has them by title)
   const rows = useMemo(() => sortRows(loaded ?? [], sort === viewSort ? viewBy : sort.by, sort.reverse), [loaded, sort === viewSort, viewBy, sort.by, sort.reverse])
+  // the reader's search and filters. A page that was just added is there anyway
+  const [search, setSearch] = useState('')
+  const [filters, setFilters, moveFilters] = useReportFilters(id, viewName(view))
+  const [fresh, setFresh] = useState<string[]>([])
+  // (the cards of a board show no other properties than those that were picked)
+  const seen = [...(isBoard(view) ? headings : columns), group].filter(Boolean)
+  const searched = useMemo(() => searchRows(rows, search, seen), [rows, search, seen.join()])
+  const listed = useMemo(() => {
+    const matching = filterRows(searched, rows, filters)
+    if (matching.length === rows.length || !fresh.length) return matching
+    const all = new Set([...matching.map((r) => r.page.id), ...fresh])
+    return rows.filter((r) => all.has(r.page.id))
+  }, [rows, searched, JSON.stringify(filters), fresh])
+  const narrowed = !!search.trim() || Object.keys(filters).length > 0
+  const look = (change: () => void) => {
+    setFirstRow(0)
+    setFresh([])
+    change()
+  }
   const sortBy = (col: string | null) => {
     setFirstRow(0)
     const now = sameColumn(sort.by, col)
@@ -740,20 +709,24 @@ function PropertiesReport({ id, params, page, onParams }: { id?: string; params:
   // one page of a table without groups: the reader picks how many rows it has
   const [size, setSize] = useState(() => Number(id && localStorage.getItem(`wc-rows-${id}`)) || Math.max(0, Number(params.pageSize)) || AT_FIRST)
   const [firstRow, setFirstRow] = useState(0)
-  const pageAt = Math.min(Math.floor(firstRow / size), Math.max(0, Math.ceil(rows.length / size) - 1))
-  const shown = rows.slice(pageAt * size, (pageAt + 1) * size)
+  const pageAt = Math.min(Math.floor(firstRow / size), Math.max(0, Math.ceil(listed.length / size) - 1))
+  const shown = listed.slice(pageAt * size, (pageAt + 1) * size)
   const pickSize = (n: number) => {
     setSize(n)
     if (id) localStorage.setItem(`wc-rows-${id}`, String(n))
   }
   // to the page with a row that was just added
   const [added, setAdded] = useState('')
-  const addedAt = added ? rows.findIndex((r) => r.page.id === added) : -1
+  const addedAt = added ? listed.findIndex((r) => r.page.id === added) : -1
   useEffect(() => {
     if (addedAt < 0) return
     setFirstRow(addedAt)
     setAdded('')
   }, [addedAt])
+  const onAdded = (page: string) => {
+    setAdded(page)
+    setFresh((pages) => [...pages, page])
+  }
   const first = csv(view.groupValues)
   // columns without a page: their colours don't come with the rows
   const empty = q.data ? boardColumns([], group, first).map((c) => c.name).filter((name) => name && chosenIn(rows, group, name) === undefined && !rows.some((r) => valuesOf(r, group, true).some((v) => same(v, name)))) : []
@@ -765,7 +738,7 @@ function PropertiesReport({ id, params, page, onParams }: { id?: string; params:
     // the board stays as it is while a column gets its first page or loses its last
     placeholderData: (last: Unused | undefined, query) => (query?.queryKey[2] === group.toLowerCase() ? last : undefined),
   }).data
-  const groups = group ? groupRows(rows, group, first, csv(view.groupHidden), view.hideEmpty === 'true', unused) : []
+  const groups = group ? groupRows(rows, listed, group, first, csv(view.groupHidden), view.hideEmpty === 'true' || (narrowed && !isBoard(view)), unused) : []
   const detail = [spec.labels.length ? `label: ${spec.labels.join(', ')}` : '', spec.spaces.length ? `in ${spec.spaces.join(', ')}` : '', where ? `where ${where}` : ''].filter(Boolean).join(' · ')
   const boards = views.filter((v) => v.group).map((v) => ({ group: v.group, columns: boardColumns([], v.group, csv(v.groupValues)) }))
   const colors: LabelColors = (property, value) => boards.filter((b) => same(b.group, property)).flatMap((b) => b.columns).find((c) => c.own && same(c.name, value))?.own
@@ -779,7 +752,26 @@ function PropertiesReport({ id, params, page, onParams }: { id?: string; params:
     const next = { ...view, ...patch }
     if (patch.name) next.name = freeName(patch.name, views.filter((_, i) => i !== at))
     saveViews(views.map((v, i) => (i === at ? next : v)))
-    open(viewName(next))
+    moveFilters(viewName(view), viewName(next))
+    remember(viewName(next))
+  }
+  /** Makes the reader's filters those of the view, if the server finds the same pages by them. */
+  const saveFilters = async () => {
+    try {
+      const conditions = conditionsWith(where, filters)
+      if (conditions !== null) {
+        const found = await api.get<{ rows: ReportRow[]; total: number }>(reportUrl(conditions))
+        const [here, there] = [filterRows(rows, rows, filters), found.rows].map((list) => new Set(list.map((r) => r.page.id)))
+        if (found.total > found.rows.length || rows.every((r) => here.has(r.page.id) === there.has(r.page.id))) {
+          setFilters({})
+          change({ where: conditions })
+          return
+        }
+      }
+      toast(tr('This filter can’t be saved: the view would show other pages than you see now.'))
+    } catch (e) {
+      toast(e instanceof Error ? e.message : tr('error'))
+    }
   }
   const add = (board: boolean) => {
     const by = (q.data?.columns ?? []).find((c) => q.data?.rows.some((r) => find(r.values, c)?.type === 'select')) ?? q.data?.columns[0] ?? ''
@@ -790,9 +782,14 @@ function PropertiesReport({ id, params, page, onParams }: { id?: string; params:
   }
   const tabs = useReorder(views, (next, to) => { saveViews(next); open(viewName(next[to])) })
   const plain = views.length === 1 && !group && !view.name
+  // a short report needs no search
+  const tools = !!q.data && !q.data.otherFilter && (rows.length >= 10 || narrowed)
+  const searchField = tools && <ReportSearch value={search} onChange={(text) => look(() => setSearch(text))} />
+  const bar = !plain || !!onParams
+  const typed = (property: string) => typeOf(rows, property)
   return (
     <>
-      {(!plain || onParams) && <div className="row view-bar">
+      {bar && <div className="row view-bar">
         {plain ? (
           <Header icon={<Table2 size={13} />} title={tr('Page properties report')} detail={detail || undefined} />
         ) : (
@@ -832,6 +829,7 @@ function PropertiesReport({ id, params, page, onParams }: { id?: string; params:
           </Popover>
         )}
         <span className="spacer" />
+        {searchField}
         {onParams && (
           <Popover open={menu === 'settings'} onOpen={(o) => setMenu(o ? 'settings' : '')} icon={<SlidersHorizontal size={14} />} title={tr('View settings')}>
             <ViewSettings
@@ -843,21 +841,39 @@ function PropertiesReport({ id, params, page, onParams }: { id?: string; params:
               unused={unused}
               onChange={change}
               onSource={(p) => onParams({ ...plainSource(params), ...p })}
-              onRemove={views.length > 1 ? () => { saveViews(views.filter((_, i) => i !== at)); setMenu('') } : undefined}
+              onRemove={views.length > 1 ? () => { moveFilters(viewName(view), null); saveViews(views.filter((_, i) => i !== at)); setMenu('') } : undefined}
             />
           </Popover>
         )}
       </div>}
+      {tools && (
+        <ReportFilters
+          key={at}
+          rows={rows}
+          found={searched}
+          columns={columns}
+          known={q.data?.columns ?? []}
+          filters={filters}
+          onFilters={(next) => look(() => setFilters(next))}
+          label={(property, value) => canHoldLabel(typed(property)) && (typed(property) !== 'text' || isList(rows, property)) ? <BoardTag text={value} color={colors(property, value) ?? chosenIn(rows, property, value)} /> : value}
+          onSave={onParams && (() => void saveFilters())}
+        >
+          {!bar && searchField}
+        </ReportFilters>
+      )}
       {!enabled ? (
         <div className="faint small">{tr('No label, space or filter in this report.')}</div>
       ) : q.data?.otherFilter ? (
         <div className="spinner" />
       ) : rows.length === 0 && !(group && view.groupValues && q.data) && !(onParams && parent && !where && !group && headings.length && q.data) ? (
         <Empty q={q} text={spec.labels.length ? tr('No pages with page properties and this label.') : tr('No pages with matching properties.')} />
+      ) : narrowed && !listed.length && !(isBoard(view) && groups.length) ? (
+        <div className="faint small">{tr('No page matches the search and the filters.')}</div>
       ) : isBoard(view) ? (
         <PropertiesBoard
           key={viewName(view)}
           rows={rows}
+          listed={listed}
           group={group}
           first={first}
           unused={unused}
@@ -866,6 +882,7 @@ function PropertiesReport({ id, params, page, onParams }: { id?: string; params:
           fields={headings}
           colors={colors}
           addUnder={onParams && parent ? page : undefined}
+          onAdded={onAdded}
           onColumns={onParams ? (c) => change({ groupValues: columnParam(c) }) : undefined}
           direct={!!openIn}
           onPreview={setPreview}
@@ -877,6 +894,7 @@ function PropertiesReport({ id, params, page, onParams }: { id?: string; params:
         <PropertiesTable
           key={viewName(view)}
           rows={rows}
+          listed={listed}
           shown={shown}
           columns={columns}
           title={params.firstcolumn || tr('Title')}
@@ -887,18 +905,20 @@ function PropertiesReport({ id, params, page, onParams }: { id?: string; params:
           colors={colors}
           memory={id && `wc-closed-${id}-${viewName(view)}`}
           addUnder={onParams && parent ? page : undefined}
-          onAdded={setAdded}
+          onAdded={onAdded}
           direct={!!openIn}
           onPreview={setPreview}
         />
       )}
-      {q.data && !q.data.otherFilter && rows.length > 0 && (
+      {/* (a search that finds nothing has to say so too when not all pages were looked at) */}
+      {q.data && !q.data.otherFilter && (listed.length > 0 || !q.data.complete) && (
         <ReportFooter
           // (a page can be in several groups, or only in a hidden one)
-          count={group ? new Set(groups.flatMap((g) => g.rows)).size : rows.length}
+          count={group ? new Set(groups.flatMap((g) => g.rows)).size : listed.length}
+          of={narrowed ? rows.length : undefined}
           more={q.data.total - rows.length}
           complete={q.data.complete}
-          paged={!group && !isBoard(view) && rows.length > Math.min(size, pagerSizes[0])}
+          paged={!group && !isBoard(view) && listed.length > Math.min(size, pagerSizes[0])}
           size={size}
           page={pageAt}
           onPage={(n) => setFirstRow(n * size)}
