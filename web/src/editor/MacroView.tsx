@@ -3,7 +3,7 @@
 // macros keep the placeholder view.
 
 import { t as tr } from '../i18n'
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from 'react-router-dom'
 import { ArrowLeft, ArrowUpDown, CalendarRange, Check, CheckSquare, ChevronRight, CircleDot, Clock, Columns3, Download, ExternalLink, FilePlus2, FileText, List, ListFilter, ListTree, Milestone, MoreHorizontal, PanelRight, Paperclip, Pencil, Plus, Puzzle, Search, SlidersHorizontal, Table2, Tag, Trash2, X } from 'lucide-react'
@@ -17,7 +17,9 @@ import { autoColor, chosenColor, COLOR_NAMES, LABEL_COLORS } from '../labelColor
 import { Popover } from '../components/Popover'
 import { LineIcon, parseSymbol } from '../icons'
 import { PickRow, placed, useReorder } from './PickRow'
-import { BY_TITLE, ColumnHeads, columnWidths, ColumnsMenu, parseSort, parseWidths, sortParams, sortRows, TITLE, useWidths, widthsParam, type ColumnActions, type Sort, type Widths } from './ReportColumns'
+import { RowMenu } from './RowMenu'
+import { OpenPage } from '../components/trash'
+import { BY_TITLE, ColumnHeads, columnWidths, ColumnsMenu, parseSort, parseWidths, sortParams, sortRows, TITLE, useWidths, widthsParam, withRenamed, type ColumnActions, type Sort, type Widths } from './ReportColumns'
 import { csvOf, download, parseTotals, rowsOnce, totalName, totalOf, totalsParam, totalType, withTotal } from './reportTotals'
 import { conditionsWith, filterRows, ReportFilters, ReportSearch, searchRows, useOwn, useReportFilters } from './ReportFilters'
 import { find, holdsSeveral, isList, nameFromList, namesParam, parts, same, setFor, typeOf, valuesOf, type ReportPage, type ReportRow } from './reportRows'
@@ -367,7 +369,7 @@ function PageLink({ page, direct, onOpen, children, ...rest }: { page: ReportRow
 /** A properties report as a table. With a `group` it has a section for each value, which folds;
  *  what a reader folds is remembered in the browser under `memory`. `shown`: the rows of this page
  *  of the table, when it has no groups. */
-function PropertiesTable({ rows, listed, shown, columns, title, group, groups, sort, viewSort, widths, actions, colors, memory, onAdd, fresh, direct, onPreview }: { rows: ReportRow[]; listed: ReportRow[]; shown: ReportRow[]; columns: string[]; title: string; group: string; groups: ReturnType<typeof groupRows>; sort: Sort[]; viewSort: Sort[]; widths: Widths; actions: ColumnActions; colors: LabelColors; memory?: string; onAdd?: (title: string, group: string) => void; fresh: string[]; direct: boolean; onPreview: (page: ReportRow['page']) => void }) {
+function PropertiesTable({ rows, listed, shown, columns, title, group, groups, sort, viewSort, widths, actions, colors, memory, onAdd, onCopied, onTrashed, fresh, direct, onPreview }: { rows: ReportRow[]; listed: ReportRow[]; shown: ReportRow[]; columns: string[]; title: string; group: string; groups: ReturnType<typeof groupRows>; sort: Sort[]; viewSort: Sort[]; widths: Widths; actions: ColumnActions; colors: LabelColors; memory?: string; onAdd?: (title: string, group: string) => void; onCopied: (id: string) => Promise<void>; onTrashed: (id: string) => void; fresh: string[]; direct: boolean; onPreview: (page: ReportRow['page']) => void }) {
   const qc = useQueryClient()
   const toast = useToast()
   const [editing, setEditing] = useState<{ row: ReportRow; col: string; cell: HTMLElement } | null>(null)
@@ -442,7 +444,7 @@ function PropertiesTable({ rows, listed, shown, columns, title, group, groups, s
   )
   const line = (r: ReportRow) => (
     <tr key={r.page.id} className="table-row">
-      <td className="cell-title" ref={keepSelection}><PageLink page={r.page} direct={direct} onOpen={onPreview}>{r.page.title}</PageLink></td>
+      <td className="cell-title" ref={keepSelection}><PageLink page={r.page} direct={direct} onOpen={onPreview}>{r.page.title}</PageLink>{r.canEdit && <RowMenu page={r.page} onCopied={onCopied} onTrashed={onTrashed} />}</td>
       {columns.map((c, i) => !editable(r, c) ? <td key={c} data-num={types[i] === 'number' || undefined}><ReportValue row={r} col={c} list={lists.has(c)} colors={colors} /></td> : (
         <td
           key={c}
@@ -582,6 +584,7 @@ function PropertiesReport({ id, params, page, onParams }: { id?: string; params:
   const where = (view.where ?? '').trim()
   const parent = params.parent === '@self' ? page?.id : undefined
   const enabled = params.parent === '@self' ? !!parent : spec.labels.length > 0 || !!where || spec.spaces.length > 0
+  const opened = useContext(OpenPage)
   const [menu, setMenu] = useState<'' | 'add' | 'settings'>('')
   const [preview, setPreviewed] = useState<ReportRow['page'] | null>(null)
   // where the names of rows and cards open their pages: '' is the page itself
@@ -599,6 +602,7 @@ function PropertiesReport({ id, params, page, onParams }: { id?: string; params:
     if (!document.activeElement || document.activeElement === document.body || document.activeElement.closest('.page-preview')) (opener.current as HTMLElement | null)?.focus({ preventScroll: true })
     setPreviewed(null)
   }
+  const nav = useNavigate()
   const qc = useQueryClient()
   const toast = useToast()
   const reportUrl = (where: string) => `/reports/properties?${qs({ labels: spec.labels.join(','), spaces: spec.spaces.join(','), where: where || undefined, parent, max, sort: 'title' })}`
@@ -675,7 +679,7 @@ function PropertiesReport({ id, params, page, onParams }: { id?: string; params:
   const given = isBoard(view) ? headings : columns
   const addUnder = parent && page?.access.edit && can(page.access, 'page.add') && q.data && !q.data.otherFilter && (group || given.length || wanted(where).length) ? page : undefined
   // another view can be open by the time something is saved
-  const latest = useRef<{ where: string; showColumn: (view: string, before: string[], name: string) => void }>({ where, showColumn: () => {} })
+  const latest = useRef<{ where: string; showColumn: (view: string, before: string[], name: string) => void; renamed: (from: string, to: string) => void }>({ where, showColumn: () => {}, renamed: () => {} })
   /** Adds a page to the report, in a group of it, with what the view asks of its pages. */
   const addRow = async (title: string, value: string) => {
     const name = title.trim()
@@ -801,7 +805,39 @@ function PropertiesReport({ id, params, page, onParams }: { id?: string; params:
       if (i === at) change({ headings: namesParam([...columns.filter((c) => !same(c, name)), name]) })
       else saveViews(views.map((v, j) => (j === i ? { ...v, headings: namesParam([...before, name]) } : v)))
     },
+    renamed: (from, to) => {
+      saveViews(views.map((v) => withRenamed(v, from, to, q.data?.columns ?? [])))
+      setFilters(Object.fromEntries(Object.entries(filters).map(([key, f]) => [same(key, from) ? to : key, f])))
+      setOwnSort(null)
+    },
   }
+  const renamed = onParams && !isBoard(view) ? {
+    report: `${id} ${reportUrl('')}`,
+    can: (name: string) => !!typeOf(rows, name),
+    // also those that the filter of this view leaves out: they are pages of the other views. A report that
+    // is only a filter has the pages of all its views
+    pages: async () => {
+      const all = !!parent || spec.labels.length > 0 || spec.spaces.length > 0
+      const wheres = all ? [''] : [...new Set(views.map((v) => (v.where ?? '').trim()).filter(Boolean))]
+      const found = await Promise.all(wheres.map((w) => api.get<{ rows: ReportRow[]; complete: boolean }>(`/reports/properties?${qs({ labels: spec.labels.join(','), spaces: spec.spaces.join(','), where: w || undefined, parent, max: 2000, sort: 'title' })}`)))
+      const pages = new Map(found.flatMap((r) => r.rows).map((r) => [r.page.id, r]))
+      if (found.some((r) => !r.complete) || pages.size > 2000) throw new Error(tr('There are too many pages to look at all of them, so the column can’t be renamed here.'))
+      return [...pages.values()]
+    },
+    taken: [...(q.data?.columns ?? []), ...views.flatMap((v) => [...csv(v.headings).map(nameFromList), (v.group ?? '').trim()])].filter(Boolean),
+    onRename: async (name: string, to: string, pages: string[]) => {
+      try {
+        const r = await api.post<{ property: string; changed: number }>('/reports/properties/rename', { pages, property: name, to })
+        if (r.changed) latest.current.renamed(name, r.property)
+        toast(tr('Pages changed: {count}', { count: r.changed }))
+        for (const key of [['report-props'], ['page'], ['space-properties'], ['property-options']]) qc.invalidateQueries({ queryKey: key })
+        return true
+      } catch (e) {
+        toast(e instanceof Error ? e.message : tr('error'))
+        return false
+      }
+    },
+  } : undefined
   const columnsMenu = !isBoard(view) && <ColumnsMenu newColumn={newColumn} columns={columns} known={(q.data?.columns ?? []).filter((c) => !same(c, group))} onColumns={(next) => changeColumns({ headings: namesParam(next) })} onReset={own && (() => setOwnColumns())} />
   const hasColumnsMenu = tools || (!!own && rows.length > 0) || !!newColumn
   // pages without a value are offered as well, unless the view doesn't show them
@@ -827,6 +863,7 @@ function PropertiesReport({ id, params, page, onParams }: { id?: string; params:
     totalType: (col) => totalType(rows, col),
     onTotal: (col, total) => changeColumns({ totals: totalsParam(withTotal(totals, col, total)) }),
     newColumn,
+    renamed,
     onReset: own && (() => setOwnColumns()),
   }
   return (
@@ -950,6 +987,16 @@ function PropertiesReport({ id, params, page, onParams }: { id?: string; params:
           colors={colors}
           memory={id && `wc-closed-${id}-${viewName(view)}`}
           onAdd={addUnder && addRow}
+          onCopied={async (id) => {
+            setAdded(id)
+            setFresh((pages) => [...pages, id])
+            await qc.invalidateQueries({ queryKey: ['report-props'] })
+          }}
+          onTrashed={(id) => {
+            if (preview?.id === id) closePreview()
+            // the page that is open, or one above it
+            if (opened && [opened.id, ...opened.breadcrumbs.map((b) => b.id)].includes(id)) nav(`/spaces/${opened.spaceKey}`)
+          }}
           fresh={fresh}
           direct={!!openIn}
           onPreview={setPreview}

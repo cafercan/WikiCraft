@@ -214,6 +214,14 @@ used before or enter one. `Enter` or a click elsewhere saves, `Esc` leaves it as
 the page with the report, the **+** after the last column (or *New column…* in the list of columns) adds a
 **column**: a property with a name and a type, which you then fill in for each page.
 
+*Rename…* in the menu of a head, while you edit the page, gives the property another name on all pages of the report
+that you may edit, also those that the filter of the view leaves out. The views of the report follow; other reports
+that name the property don't. Pages that you can't edit, and those that have it only in a table of their text, keep the old
+name: the column is empty for them, and a filter by it takes them for pages without a value.
+
+The **…** beside the name of a row has *Duplicate*, which makes a copy of the page with its properties, and *Move to
+trash*. They are there for those who may edit the page.
+
 A report of the pages below its page can get a new **row** without editing the page, also where another page includes
 it: *New* above the report, or *New page* at the end of the table or of a group, adds a page below. It gets the
 value of its group, and what the filter of the view asks for with *is*. This is offered to those who may edit the

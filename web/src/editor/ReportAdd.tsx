@@ -144,6 +144,63 @@ export function ColumnForm({ column, onDone }: { column: NewColumn; onDone: () =
   )
 }
 
+/** The pages of a report whatever the filter of the view is, for a new name of a column. */
+export interface RenamedColumn {
+  /** which report it is */
+  report: string
+  /** is it a property, not only a row of tables in the pages? */
+  can: (name: string) => boolean
+  /** loads them */
+  pages: () => Promise<ReportRow[]>
+  taken: string[]
+  onRename: (name: string, to: string, pages: string[]) => Promise<boolean>
+}
+
+/** Gives the property `name` another name on all pages of a report. */
+export function RenameForm({ name, column, onDone }: { name: string; column: RenamedColumn; onDone: (to: string) => void }) {
+  const [text, setText] = useState(name)
+  const [busy, setBusy] = useState(false)
+  const input = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    input.current?.focus({ preventScroll: true })
+    input.current?.select()
+  }, [])
+  const all = useQuery({ queryKey: ['report-props', 'rename', column.report, name], queryFn: column.pages, staleTime: 0, gcTime: 0, retry: false })
+  const having = (all.data ?? []).filter((r) => find(r.values, name))
+  const mine = having.filter((r) => r.canEdit)
+  // from a table in the text of the page
+  const inText = (all.data ?? []).filter((r) => !find(r.values, name) && find(r.properties, name) !== undefined).length
+  const kept = having.length - mine.length + inText
+  const to = text.trim().replace(/\s+/g, ' ')
+  const taken = !same(to, name) && (column.taken.some((c) => same(c, to)) || mine.some((r) => find(r.properties, to) !== undefined))
+  // a filter could not name it
+  const wrong = /[=~<>!;]/.test(to)
+  const ready = !!to && to !== name && !taken && !wrong && !busy && mine.length > 0
+  return (
+    <form
+      className="report-form"
+      onKeyDown={(e) => { if (e.key !== 'Escape' && e.key !== 'Tab') e.stopPropagation() }}
+      onSubmit={async (e) => {
+        e.preventDefault()
+        if (!ready) return
+        setBusy(true)
+        if (await column.onRename(name, to, mine.map((r) => r.page.id))) onDone(to)
+        else setBusy(false)
+      }}
+    >
+      <input ref={input} className="input" maxLength={100} aria-label={tr('New name of “{name}”', { name })} value={text} onChange={(e) => setText(e.target.value)} />
+      {taken && <div className="small form-error">{tr('The pages already have a property with that name.')}</div>}
+      {wrong && <div className="small form-error">{tr('The name can’t have one of these: {characters}', { characters: '= ~ < > ! ;' })}</div>}
+      {all.error && <div className="small form-error">{all.error.message}</div>}
+      {all.data && <div className="small faint">
+        {tr('Pages that change: {count}', { count: mine.length })}. {having.length > mine.length && <>{tr('Pages that you can’t edit keep it: {count}', { count: having.length - mine.length })}. </>}{inText > 0 && <>{tr('Pages that have it in a table of their text keep it: {count}', { count: inText })}. </>}{kept > 0 && <>{tr('This column will be empty for the pages that keep the old name, and a filter by it takes them for pages without a value.')} </>}
+        {tr('The views of this report follow; other reports that name it aren’t changed.')}
+      </div>}
+      <button className="btn btn-primary btn-sm" disabled={!ready}>{tr('Rename')}</button>
+    </form>
+  )
+}
+
 /** The end of the heads: a button for one more column. */
 export function AddColumn({ column }: { column: NewColumn }) {
   const { button, menu, place, setPlace, open, style } = useFloatingMenu(250, 170, true)

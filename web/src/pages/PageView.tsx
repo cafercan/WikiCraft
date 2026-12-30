@@ -4,7 +4,8 @@ import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'reac
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Share2, ThumbsUp, Star, MessageSquare, Paperclip, History as HistoryIcon, Lock, MoreHorizontal, Download, Copy, Trash2, ChevronRight, Maximize2, Tag, X, Eye, EyeOff, Printer, LayoutTemplate, FileText, BadgeCheck, UserCheck, Archive, RotateCcw, UserCog, CircleDot, FolderInput, ListPlus, Pin, SquarePen, Check, Presentation } from 'lucide-react'
 import { NoAccess, OwnerDialog, RequestReviewDialog, VerificationBadge, VerifyDialog } from '../components/Verification'
-import { ApiError, api, can, formatDate, type Backlink, type InlineComment, type Page, type Space } from '../api'
+import { ApiError, api, can, formatDate, type InlineComment, type Page, type Space } from '../api'
+import { askTrash, mayTrash, OpenPage } from '../components/trash'
 import Backlinks from '../components/Backlinks'
 import { wikiPath, wikiPathKey } from '../pagePath'
 import { PageDecor } from '../components/PageDecor'
@@ -159,8 +160,7 @@ export default function PageView({ pageId }: { pageId?: string } = {}) {
   // about to move to the readable address: don't open the editor twice
   if (moveTo && atPermalink) return <div className="page-wrap"><Spinner /></div>
   const p = page.data!
-  // "delete own" also needs every page below to be yours (the server checks those)
-  const canTrash = p.access.admin && (can(p.access, p.kind === 'blog' ? 'blog.delete' : 'page.delete') || (!!p.access.own && can(p.access, 'delete.own')))
+  const canTrash = mayTrash(p)
 
   const saveTitle = async () => {
     if (!editing) return
@@ -196,15 +196,7 @@ export default function PageView({ pageId }: { pageId?: string } = {}) {
   }
   const trash = async () => {
     setMenu(false)
-    // say so when other pages link here: their links would break
-    const linked = await qc
-      .fetchQuery({ queryKey: ['backlinks', p.id], queryFn: () => api.get<{ pages: Backlink[] }>(`/pages/${p.id}/backlinks`), staleTime: 30_000 })
-      .then((r) => r.pages.length)
-      .catch(() => 0)
-    const question = linked
-      ? tr('Move “{title}” and its child pages to the trash? {count} pages link to it, and their links will stop working.', { title: p.title, count: linked })
-      : tr('Move “{title}” and its child pages to the trash?', { title: p.title })
-    if (!confirm(question)) return
+    if (!(await askTrash(qc, p))) return
     await api.del(`/pages/${p.id}`)
     qc.invalidateQueries({ queryKey: ['tree', p.spaceKey] })
     toast(tr('Moved to trash'))
@@ -455,6 +447,7 @@ export default function PageView({ pageId }: { pageId?: string } = {}) {
           </div>
         </div>
 
+        <OpenPage.Provider value={p}>
         <div className={`page-wrap ${whiteboard || p.fullWidth ? 'full' : ''}`}>
           {space.data?.archivedAt && (
             <div className="archived-banner">{tr('This space was archived on {date} and is read-only.', { date: formatDate(space.data.archivedAt) })}</div>
@@ -637,6 +630,7 @@ export default function PageView({ pageId }: { pageId?: string } = {}) {
           </div>
           {p.kind !== 'folder' && <Backlinks pageId={p.id} spaceKey={p.spaceKey} />}
         </div>
+        </OpenPage.Provider>
       </div>
       {panel === 'comments' && (
         <CommentsPanel

@@ -230,6 +230,7 @@ pub fn router(state: AppState) -> Router {
         .route("/public/{token}/attachments/{id}", get(share::attachment))
         .route("/reports/pages", get(reports::pages_report))
         .route("/reports/properties", get(reports::properties_report))
+        .route("/reports/properties/rename", post(properties::rename))
         .route("/reports/tasks", get(reports::tasks_report))
         .route("/reports/decisions", get(reports::decisions_report))
         .route("/resolve", get(search::resolve))

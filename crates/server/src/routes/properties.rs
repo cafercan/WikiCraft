@@ -804,6 +804,97 @@ pub async fn change_option(
     Ok(Json(json!({ "changed": changed.len(), "kept": kept })))
 }
 
+/// How many pages a report looks at, and so the most that one change of a column is for.
+const MAX_RENAMED: usize = 2000;
+
+#[derive(Deserialize)]
+pub struct Rename {
+    pages: Vec<Uuid>,
+    property: String,
+    to: String,
+}
+
+/// `POST /api/reports/properties/rename` `{pages, property, to}`: gives a property another name on the
+/// pages of a report. Only those that the caller may edit are changed; the answer counts them and
+/// those with the property that the caller sees but may not edit.
+pub async fn rename(State(state): State<AppState>, CurrentUser(user): CurrentUser, Json(req): Json<Rename>) -> ApiResult<Json<Value>> {
+    let (ws, me) = (user.workspace_id, user.id);
+    let p = Principal::load(&state, Some(user)).await?;
+    let (from, to) = (clean_key(&req.property), clean_key(&req.to));
+    if to.is_empty() || to.chars().count() > 100 {
+        return Err(bad("property names need 1 to 100 characters"));
+    }
+    if req.pages.len() > MAX_RENAMED {
+        return Err(bad(format!("at most {MAX_RENAMED} pages at once")));
+    }
+    let rows: Vec<(Uuid, Uuid, bool)> = sqlx::query_as(
+        "SELECT pp.page_id, pg.space_id, lower($3) <> lower($2) AND EXISTS (SELECT 1 FROM page_properties o WHERE o.page_id = pp.page_id AND lower(o.key) = lower($3))
+         FROM page_properties pp JOIN pages pg ON pg.id = pp.page_id
+         WHERE pp.page_id = ANY($1) AND pg.workspace_id = $4 AND pg.deleted_at IS NULL AND lower(pp.key) = lower($2)",
+    )
+    .bind(&req.pages)
+    .bind(&from)
+    .bind(&to)
+    .bind(ws)
+    .fetch_all(&state.db)
+    .await?;
+    let pairs: Vec<(Uuid, Uuid)> = rows.iter().map(|r| (r.0, r.1)).collect();
+    let visible = filter_visible(&state, &p, &visible_spaces(&state, &p).await?, &pairs).await?;
+    let archived = archived_among(&state, &pairs.iter().map(|(id, _)| *id).collect::<Vec<_>>()).await?;
+    let editable = editable_among(&state, &p, &pairs).await?;
+    let (mine, others): (Vec<_>, Vec<_>) =
+        rows.into_iter().filter(|r| visible.contains(&r.0)).partition(|r| editable.contains(&r.0) && !archived.contains(&r.0));
+    if mine.iter().any(|r| r.2) {
+        return Err(ApiError::conflict_t("some of these pages already have a property named {name}", &[("name", &to)]));
+    }
+    let ids: Vec<Uuid> = mine.iter().map(|r| r.0).collect();
+    let mut spaces: Vec<Uuid> = mine.iter().map(|r| r.1).collect();
+    spaces.sort();
+    spaces.dedup();
+    let mut tx = state.db.begin().await?;
+    // (not on a page that got a property of that name in the meantime)
+    let changed: Vec<Uuid> = sqlx::query_scalar(
+        "UPDATE page_properties pp SET key = $3 WHERE page_id = ANY($1) AND lower(key) = lower($2)
+         AND (lower($3) = lower($2) OR NOT EXISTS (SELECT 1 FROM page_properties o WHERE o.page_id = pp.page_id AND lower(o.key) = lower($3))) RETURNING page_id",
+    )
+    .bind(&ids)
+    .bind(&from)
+    .bind(&to)
+    .fetch_all(&mut *tx)
+    .await?;
+    // the values keep their colours; the old name does too, for the pages of other reports
+    let (from_key, to_key) = (from.to_lowercase(), to.to_lowercase());
+    if from_key != to_key {
+        // those from an earlier use of the new name go, unless other pages of the space have it
+        sqlx::query(
+            "DELETE FROM property_colors c WHERE space_id = ANY($1) AND key = $2 AND NOT EXISTS
+             (SELECT 1 FROM page_properties pp JOIN pages pg ON pg.id = pp.page_id
+              WHERE pg.space_id = c.space_id AND pg.deleted_at IS NULL AND lower(pp.key) = lower($3) AND pp.page_id <> ALL($4))",
+        )
+        .bind(&spaces)
+        .bind(&to_key)
+        .bind(&to)
+        .bind(&changed)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO property_colors (space_id, key, value, color) SELECT space_id, $3, value, color FROM property_colors
+             WHERE space_id = ANY($1) AND key = $2 ON CONFLICT (space_id, key, value) DO NOTHING",
+        )
+        .bind(&spaces)
+        .bind(&from_key)
+        .bind(&to_key)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    for page in &changed {
+        state.search.enqueue(*page);
+    }
+    crate::audit::log(&state, ws, Some(me), "property.rename", None, None, json!({"property": from, "to": to, "pages": changed.len()})).await;
+    Ok(Json(json!({ "property": to, "changed": changed.len(), "kept": others.len() })))
+}
+
 /// One condition of a properties report filter (`Status = Done; Effort >= 3`).
 #[derive(Debug, PartialEq)]
 pub struct Condition {

@@ -6416,6 +6416,55 @@ paths:
       - {}
       - session: []
       - token: []
+  /reports/properties/rename:
+    post:
+      tags:
+      - Reports
+      summary: Give a property another name on pages of a report. Only pages the caller may edit are changed; refused when
+        one of these has a property of the new name
+      operationId: post_reports_properties_rename
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                pages:
+                  type: array
+                  items: *id002
+                  maxItems: 2000
+                property: *id001
+                to:
+                  type: string
+                  description: the new name
+              required:
+              - pages
+              - property
+              - to
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  property:
+                    type: string
+                    description: the new name as it was saved
+                  changed:
+                    type: integer
+                    description: pages changed
+                  kept:
+                    type: integer
+                    description: pages with the property that the caller sees but may not edit
+        4XX:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /ai/status:
     get:
       tags:
