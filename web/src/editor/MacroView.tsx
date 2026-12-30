@@ -19,7 +19,7 @@ import { LineIcon, parseSymbol } from '../icons'
 import { PickRow, placed, useReorder } from './PickRow'
 import { BY_TITLE, ColumnHeads, columnWidths, ColumnsMenu, parseSort, parseWidths, sortParams, sortRows, TITLE, useWidths, widthsParam, type ColumnActions, type Sort, type Widths } from './ReportColumns'
 import { conditionsWith, filterRows, ReportFilters, ReportSearch, searchRows, useOwn, useReportFilters } from './ReportFilters'
-import { find, holdsSeveral, isList, parts, same, typeOf, valuesOf, type ReportPage, type ReportRow } from './reportRows'
+import { find, holdsSeveral, isList, nameFromList, namesParam, parts, same, typeOf, valuesOf, type ReportPage, type ReportRow } from './reportRows'
 import { TableScrollbar } from './TableScrollbar'
 import { AT_FIRST, keepSelection, pagerSizes, ReportFooter, ShowMore, shownOf, usePrinting } from './ReportPaging'
 
@@ -618,7 +618,7 @@ function PropertiesReport({ id, params, page, onParams }: { id?: string; params:
   const [ownColumns, setOwnColumns, moveColumns] = useOwn<Params>('columns', id, viewName(view))
   const columnsOver = `${view.headings ?? ''}|${view.widths ?? ''}|${group}`
   const own = !onParams && ownColumns?.over === columnsOver ? ownColumns : undefined
-  const headings = csv(own?.headings ?? view.headings)
+  const headings = csv(own?.headings ?? view.headings).map(nameFromList)
   const widths = parseWidths(own?.widths ?? view.widths)
   const changeColumns = (patch: Params) => (onParams ? change(patch) : setOwnColumns({ ...own, ...patch, over: columnsOver }))
   // the groups of a table already show the property they are made of
@@ -734,7 +734,7 @@ function PropertiesReport({ id, params, page, onParams }: { id?: string; params:
   const plain = views.length === 1 && !group && !view.name
   // a short report needs no search
   const tools = !!q.data && !q.data.otherFilter && (rows.length >= 10 || narrowed)
-  const columnsMenu = !isBoard(view) && <ColumnsMenu columns={columns} known={(q.data?.columns ?? []).filter((c) => !same(c, group))} onColumns={(next) => changeColumns({ headings: next.join(', ') })} onReset={own && (() => setOwnColumns())} />
+  const columnsMenu = !isBoard(view) && <ColumnsMenu columns={columns} known={(q.data?.columns ?? []).filter((c) => !same(c, group))} onColumns={(next) => changeColumns({ headings: namesParam(next) })} onReset={own && (() => setOwnColumns())} />
   const searchField = !tools ? own && rows.length > 0 && <span className="report-tools">{columnsMenu}</span> : (
     <span className="report-tools">
       <ReportSearch value={search} onChange={(text) => look(() => setSearch(text))} />
@@ -745,7 +745,7 @@ function PropertiesReport({ id, params, page, onParams }: { id?: string; params:
   const actions: ColumnActions = {
     onSort: sortBy,
     onSaveSort: onParams && sort !== viewSort ? () => { setOwnSort(null); change(sortParams(sort)) } : undefined,
-    onColumns: (next) => changeColumns({ headings: next.join(', ') }),
+    onColumns: (next) => changeColumns({ headings: namesParam(next) }),
     onWidths: (next) => changeColumns({ widths: widthsParam(next) }),
     onReset: own && (() => setOwnColumns()),
   }
@@ -915,14 +915,14 @@ function ViewSettings({ view, source, known, rows, unused, onChange, onSource, o
   const [cond, setCond] = useState({ key: '', op: '=', value: '' })
   const group = view.group ?? ''
   const board = isBoard(view)
-  const chosen = csv(view.headings)
+  const chosen = csv(view.headings).map(nameFromList)
   const fields = [
     ...chosen.map((name) => ({ name, on: true })),
     ...known.filter((k) => !chosen.some((c) => same(c, k))).map((name, i) => ({ name, on: !chosen.length && !board && i < 8 })),
   ].filter((f) => !same(f.name, group))
   const saveFields = (next: typeof fields) => {
     const on = next.filter((f) => f.on)
-    if (on.length || board) onChange({ headings: on.map((f) => f.name).join(', ') })
+    if (on.length || board) onChange({ headings: namesParam(on.map((f) => f.name)) })
   }
   const columns = group ? boardColumns(rows, group, csv(view.groupValues), unused) : []
   const hidden = csv(view.groupHidden)

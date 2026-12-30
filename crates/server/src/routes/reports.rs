@@ -90,6 +90,12 @@ fn list(s: &Option<String>) -> Vec<String> {
     s.as_deref().unwrap_or("").split(',').map(|x| x.trim().trim_matches('"').trim_matches('\'').to_string()).filter(|x| !x.is_empty()).collect()
 }
 
+/// The names of properties in a parameter: a comma in a name is `%2C` there, and `%` is `%25` (as
+/// `nameInList` in the web app writes them).
+fn names_in(s: &Option<String>) -> Vec<String> {
+    list(s).into_iter().map(|n| n.replace("%2C", ",").replace("%25", "%")).collect()
+}
+
 impl ReportQuery {
     fn labels(&self) -> Vec<String> {
         list(&self.labels).into_iter().map(|l| l.to_lowercase()).collect()
@@ -747,11 +753,11 @@ pub async fn snapshot(
             let down = list(&get("reverseSort"));
             // (the name of a property can have a comma itself)
             let whole = get("sortBy").unwrap_or_default().trim().to_string();
-            let sort_by = if columns.iter().any(|c| c.to_lowercase() == whole.to_lowercase()) { vec![whole] } else { list(&get("sortBy")) };
+            let sort_by = if columns.iter().any(|c| c.to_lowercase() == whole.to_lowercase()) { vec![whole] } else { names_in(&get("sortBy")) };
             for (i, by) in sort_by.iter().enumerate().rev() {
                 sort_rows(&mut table, by, down.get(i).is_some_and(|d| d == "true"));
             }
-            let headings = list(&get("headings"));
+            let headings = names_in(&get("headings"));
             let mut columns: Vec<String> = if headings.is_empty() { columns.into_iter().take(8).collect() } else { headings };
             // the page has the groups as columns of a board or sections of a table
             if let Some(group) = get("group").map(|g| g.trim().to_string()).filter(|g| !g.is_empty()) {
@@ -895,6 +901,11 @@ fn human_size(n: i64) -> String {
 #[cfg(test)]
 mod tests {
     use wikicraft_doc_model::markdown::markdown_to_pm;
+
+    #[test]
+    fn names_with_a_comma() {
+        assert_eq!(super::names_in(&Some("Cost%2C net, Off %25, 100%252C, Done %, \"Kind\"".into())), ["Cost, net", "Off %", "100%2C", "Done %", "Kind"]);
+    }
 
     #[test]
     fn cql_and_classic_parameters() {

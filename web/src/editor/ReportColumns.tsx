@@ -11,7 +11,7 @@ import { PropIcon } from '../components/PageProperties'
 import { useFloatingMenu } from '../components/floatingMenu'
 import { PickRow, placed, useReorder } from './PickRow'
 import { keepSelection } from './ReportPaging'
-import { find, nameFromList, nameInList, type ReportRow, same, setFor, typeOf, valuesOf } from './reportRows'
+import { find, nameFromList, nameInList, namesParam, type ReportRow, same, setFor, typeOf, valuesOf } from './reportRows'
 
 /** What a table is sorted by: a property, or the title (null). Rows that are equal in it are in
  *  the order of the next one. */
@@ -29,13 +29,13 @@ export const BY_TITLE: Sort[] = [{ by: null, reverse: false }]
  *  name of one of the `known` properties can have a comma itself. */
 export function parseSort(by: string | undefined, reverse: string | undefined, known: string[]): Sort[] {
   const whole = (by ?? '').trim()
-  const names = known.some((c) => same(c, whole)) ? [whole] : whole.split(',').map((c) => c.trim().replace(/^["']|["']$/g, '')).filter(Boolean)
+  const names = known.some((c) => same(c, whole)) ? [whole] : whole.split(',').map((c) => nameFromList(c.trim().replace(/^["']|["']$/g, ''))).filter(Boolean)
   const down = (reverse ?? '').split(',').map((r) => r.trim() === 'true')
   return names.map((name, i) => ({ by: name === TITLE ? null : name, reverse: !!down[i] }))
 }
 
 export const sortParams = (sort: Sort[]) => ({
-  sortBy: sort.map((s) => s.by ?? TITLE).join(', '),
+  sortBy: namesParam(sort.map((s) => s.by ?? TITLE)),
   reverseSort: sort.some((s) => s.reverse) ? sort.map((s) => String(s.reverse)).join(', ') : '',
 })
 

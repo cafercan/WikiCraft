@@ -2733,6 +2733,22 @@ test('the columns of a properties report are sorted, moved, hidden and made wide
   await expect(settings.getByLabel('Sort by')).toHaveValue('Kind')
   await settings.getByLabel('Then by').first().selectOption('')
   await expect(head('Price')).not.toHaveAttribute('aria-sort', /./)
+
+  // a name with a comma stays one column
+  const list = await create('Tools with a cost')
+  const tool = await create('Tool 13', list)
+  await ctx.request.put(`/api/pages/${tool}/properties`, { headers, data: { properties: [{ key: 'Kind', type: 'text', value: 'Saw' }, { key: 'Cost, net', type: 'number', value: 7 }, { key: 'Off %', type: 'number', value: 5 }] } })
+  await ctx.request.put(`/api/pages/${list}/content`, { headers, data: { content: { type: 'doc', content: [{ type: 'macro', attrs: { name: 'detailssummary', params: { parent: '@self' } } }] } } })
+  await page.goto(`/pages/${list}`)
+  await expect(rows).toHaveCount(1, { timeout: 20_000 })
+  await menu('Cost, net', 'Move to the left')
+  await expect.poll(names).toEqual(['Title', 'Cost, net', 'Kind', 'Off %'])
+  await expect(rows.first().locator('td').nth(1)).toHaveText('7')
+  await head('Off %').locator('.sort-head').click()
+  await head('Cost, net').locator('.sort-head').click({ modifiers: ['Shift'] })
+  await menu('Cost, net', 'Save this order for everyone')
+  await expect(head('Cost, net')).toHaveAttribute('aria-sort', 'ascending')
+  await expect(head('Off %')).toHaveAttribute('aria-sort', 'ascending')
   await ctx.close()
 })
 
