@@ -244,6 +244,44 @@ test('the link dialog links pages, files and headings, and sets the link text (#
   await ctx.close()
 })
 
+test('an image dragged to another table cell moves, in Chromium and Firefox', async ({ browser }) => {
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
+  const ff = await firefox.launch()
+  try {
+    for (const b of [browser, ff]) {
+      const ctx = await b.newContext({ baseURL: test.info().project.use.baseURL, storageState: ownerState })
+      const page = await ctx.newPage()
+      const headers = { 'x-wikicraft': '1' }
+      const add = async (data: object) => (await (await ctx.request.post('/api/pages', { headers, data: { spaceKey: 'PRODUCT', ...data } })).json()).id as string
+      const holder = await add({ title: 'Picture holder' })
+      const [file] = await (await ctx.request.post(`/api/pages/${holder}/attachments`, { headers, multipart: { file: { name: 'dot.png', mimeType: 'image/png', buffer: png } } })).json()
+      const src = `/api/attachments/${file.id}/content`
+      const image = { type: 'image', attrs: { src, alt: 'dot.png', width: 100 } }
+      const cell = (...content: object[]) => ({ type: 'tableCell', content: [{ type: 'paragraph', content }] })
+      const id = await add({ title: 'Pictures in a table', content: { type: 'doc', content: [{ type: 'table', content: [{ type: 'tableRow', content: [cell(image), cell({ type: 'text', text: 'here' })] }] }] } })
+      await page.goto(`/pages/${id}`)
+      const cells = page.locator('.ProseMirror[contenteditable="true"] td')
+      const img = page.locator('.ProseMirror .image-frame img')
+      await expect(cells.first().locator('.image-frame img')).toBeVisible({ timeout: 20_000 })
+      // selected first: that is when a browser would drop a copy
+      await img.click({ position: { x: 75, y: 65 } })
+      await expect(page.locator('.image-toolbar')).toBeVisible()
+      const from = (await img.boundingBox())!
+      const to = (await page.getByText('here', { exact: true }).boundingBox())!
+      await page.mouse.move(from.x + 75, from.y + 65)
+      await page.mouse.down()
+      await page.mouse.move(from.x + 90, from.y + 67, { steps: 3 })
+      await page.mouse.move(to.x + to.width - 1, to.y + 8, { steps: 8 })
+      await page.mouse.up()
+      await expect(cells.nth(1).locator('.image-frame')).toHaveCount(1)
+      await expect(img).toHaveCount(1)
+      await ctx.close()
+    }
+  } finally {
+    await ff.close()
+  }
+})
+
 test('lists go into every selected table cell', async ({ browser }) => {
   const ctx = await browser.newContext({ storageState: ownerState })
   const page = await ctx.newPage()

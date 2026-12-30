@@ -145,6 +145,8 @@ export function ImageView({ node, updateAttributes, deleteNode, selected, editor
           src={space === null ? undefined : sizedSrc(src, space)}
           alt={alt ?? ''}
           draggable={false}
+          // the editor moves a dragged image; without this it leaves the drag to the browser, which drops a copy
+          data-drag-handle=""
           className={editable ? undefined : 'zoomable'}
           style={shown ? { width: '100%' } : undefined}
           onClick={editable ? undefined : () => setZoom(true)}
