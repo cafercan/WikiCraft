@@ -697,6 +697,9 @@ impl Renderer<'_> {
                 cells.push(cell);
             }
         }
+        if !snap.totals.is_empty() {
+            cells.extend((0..cols).map(|i| format!("table.cell(fill: rgb(\"#F8FAFC\"))[#strong[{}]]", t(snap.totals.get(i).map_or("", String::as_str)))));
+        }
         format!("{label}\n\n#table(columns: {}, table.header({}), {});", fr_columns(cols), head.join(", "), cells.join(", "))
     }
 }

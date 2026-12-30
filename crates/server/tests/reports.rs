@@ -359,6 +359,59 @@ async fn typed_page_properties_panel_search_and_reports() {
         assert!(xml.contains(">Done<"), "{xml}");
     }
 
+    // the totals of a table are its last row, over all rows it shows; a board has none
+    for (params, expected) in [
+        (json!({"parent": "@self", "headings": "Effort, Status", "totals": "effort:sum, status:filled, nothing:sum"}), Some(["Sum 19", "Filled in 2"])),
+        (json!({"parent": "@self", "headings": "Effort, Status", "totals": "effort:average"}), Some(["Average 9.5", ""])),
+        (
+            json!({"parent": "@self", "group": "Status", "layout": "table", "groupHidden": "Done", "headings": "Effort", "totals": "effort:max, status:filled"}),
+            Some(["", "Largest 9"]),
+        ),
+        (json!({"parent": "@self", "group": "Status", "headings": "Effort", "totals": "effort:sum"}), None),
+        (json!({"parent": "@self", "headings": "Status", "totals": "effort:sum"}), None),
+    ] {
+        let (st, r) = app.put(&owner, &format!("/pages/{home}/content"), report(params.clone())).await;
+        assert_eq!(st, 200, "{r}");
+        let docx = owner.get(app.url(&format!("/pages/{home}/export?format=docx"))).send().await.unwrap().bytes().await.unwrap();
+        let mut xml = String::new();
+        zip::ZipArchive::new(std::io::Cursor::new(docx.to_vec())).unwrap().by_name("word/document.xml").unwrap().read_to_string(&mut xml).unwrap();
+        let last: Vec<String> = xml
+            .rsplit("<w:tr>")
+            .next()
+            .unwrap()
+            .split("</w:tbl>")
+            .next()
+            .unwrap()
+            .split("<w:tc>")
+            .skip(1)
+            .map(|c| c.split("<w:t ").nth(1).map(|t| t.split_once('>').unwrap().1.split("</w:t>").next().unwrap().to_string()).unwrap_or_default())
+            .collect();
+        match expected {
+            Some([a, b]) => assert_eq!(last, ["", a, b], "{params}"),
+            None => assert!(!last[0].is_empty() && !xml.contains("Sum "), "{params}: {last:?}"),
+        }
+        let pdf = owner.get(app.url(&format!("/pages/{home}/export?format=pdf"))).send().await.unwrap();
+        assert_eq!(pdf.status(), 200);
+    }
+
+    // names of properties are the same in any case, also with other letters than those of English
+    let (_, sizes) = app.post(&owner, "/pages", json!({"spaceKey": "PRJ", "title": "Sizes"})).await;
+    let sizes = sizes["id"].as_str().unwrap();
+    for (title, key, value) in [("Vela", "Ölçü", 5), ("Volans", "ÖLÇÜ", 7)] {
+        let (_, pg) = app.post(&owner, "/pages", json!({"spaceKey": "PRJ", "title": title, "parentId": sizes})).await;
+        let properties = json!({"properties": [{"key": key, "type": "number", "value": value}]});
+        assert_eq!(app.put(&owner, &format!("/pages/{}/properties", pg["id"].as_str().unwrap()), properties).await.0, 200);
+    }
+    for params in [json!({"parent": "@self", "totals": "ölçü:sum"}), json!({"parent": "@self", "group": "ölçü", "headings": "Ölçü"})] {
+        assert_eq!(app.put(&owner, &format!("/pages/{sizes}/content"), report(params.clone())).await.0, 200);
+        let docx = owner.get(app.url(&format!("/pages/{sizes}/export?format=docx"))).send().await.unwrap().bytes().await.unwrap();
+        let mut xml = String::new();
+        zip::ZipArchive::new(std::io::Cursor::new(docx.to_vec())).unwrap().by_name("word/document.xml").unwrap().read_to_string(&mut xml).unwrap();
+        assert!(xml.contains(">5<") && xml.contains(">7<"), "{params}");
+        assert_eq!(xml.matches("<w:gridCol").count(), 2, "one column for both: {params}");
+        assert_eq!(xml.contains("Sum 12"), params["totals"].is_string());
+    }
+
     // a page with several labels is there once, in the first of its groups that is shown; values
     // that aren't in the saved order come before the pages without one, equal numbers written
     // differently stay apart, and a text is a list only if it is one on all pages

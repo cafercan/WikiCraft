@@ -18,6 +18,7 @@ use crate::authz::Principal;
 use crate::error::{ApiError, ApiResult};
 use crate::i18n::tr;
 use crate::routes::properties::{self as page_props, Property};
+use crate::routes::report_totals;
 use crate::routes::search::{filter_visible, visible_spaces};
 use crate::routes::spaces::workspace_of;
 
@@ -93,7 +94,11 @@ fn list(s: &Option<String>) -> Vec<String> {
 /// The names of properties in a parameter: a comma in a name is `%2C` there, and `%` is `%25` (as
 /// `nameInList` in the web app writes them).
 fn names_in(s: &Option<String>) -> Vec<String> {
-    list(s).into_iter().map(|n| n.replace("%2C", ",").replace("%25", "%")).collect()
+    list(s).iter().map(|n| name_from_list(n)).collect()
+}
+
+pub fn name_from_list(n: &str) -> String {
+    n.replace("%2C", ",").replace("%25", "%")
 }
 
 impl ReportQuery {
@@ -354,8 +359,8 @@ fn group_rows(rows: Vec<PropertyRow>, by: &str, first: &[String], hidden: &[Stri
     let values: Vec<(String, Option<&Property>)> = rows
         .iter()
         .map(|(_, props, typed)| {
-            let text = props.iter().find(|(k, _)| k.eq_ignore_ascii_case(by)).map(|(_, v)| v.clone()).unwrap_or_default();
-            (text, typed.iter().find(|t| t.key.eq_ignore_ascii_case(by)))
+            let text = props.iter().find(|(k, _)| same_name(k, by)).map(|(_, v)| v.clone()).unwrap_or_default();
+            (text, typed.iter().find(|t| same_name(&t.key, by)))
         })
         .collect();
     let list = is_list(&values);
@@ -567,7 +572,42 @@ pub struct Snapshot {
     pub header: Vec<String>,
     /// cells: text and an optional link
     pub rows: Vec<Vec<(String, Option<String>)>>,
+    /// a last row with what is worked out below the columns; empty: none
+    pub totals: Vec<String>,
     pub empty: String,
+}
+
+/// Are these names of properties the same? In any case, also `Ölçü` and `ÖLÇÜ`.
+fn same_name(a: &str, b: &str) -> bool {
+    a == b || a.to_lowercase() == b.to_lowercase()
+}
+
+/// What the pages have in a column.
+fn in_column<'a>(rows: &'a [PropertyRow], column: &str) -> Vec<(String, Option<&'a Property>)> {
+    rows.iter()
+        .map(|(_, props, typed)| {
+            let text = props.iter().find(|(k, _)| same_name(k, column)).map(|(_, v)| v.clone()).unwrap_or_default();
+            (text, typed.iter().find(|t| same_name(&t.key, column)))
+        })
+        .collect()
+}
+
+/// The same to work out a total; `list`: a text in this column can be several values.
+fn total_cells<'a>(rows: &'a [PropertyRow], column: &str, list: bool) -> Vec<report_totals::Cell<'a>> {
+    rows.iter()
+        .map(|(_, props, typed)| {
+            let text = props.iter().find(|(k, _)| same_name(k, column)).map(|(_, v)| v.as_str()).unwrap_or_default();
+            let typed = typed.iter().find(|t| same_name(&t.key, column));
+            let values = match typed {
+                // a name can have a comma
+                Some(t) if t.is_list() => t.labels(),
+                Some(t) if t.kind == "user" => vec![text],
+                _ if list => labels_in(text),
+                _ => vec![text],
+            };
+            report_totals::Cell { text, kind: typed.map(|t| t.kind.as_str()), values }
+        })
+        .collect()
 }
 
 /// Values of `key = x`, `key = "x"` and `key in (a, b)` clauses of a CQL query.
@@ -720,6 +760,7 @@ pub async fn snapshot(
                         row
                     })
                     .collect(),
+                totals: Vec::new(),
                 empty: tr(lang, "No pages found.", &[]),
             }
         }
@@ -743,7 +784,7 @@ pub async fn snapshot(
             let mut table = Vec::new();
             for (r, props, typed) in property_rows(state, p, &q).await?.rows {
                 for (k, _) in &props {
-                    if !columns.iter().any(|c| c.eq_ignore_ascii_case(k)) {
+                    if !columns.iter().any(|c| same_name(c, k)) {
                         columns.push(k.clone());
                     }
                 }
@@ -759,13 +800,37 @@ pub async fn snapshot(
             }
             let headings = names_in(&get("headings"));
             let mut columns: Vec<String> = if headings.is_empty() { columns.into_iter().take(8).collect() } else { headings };
+            // below a table, not below a board: the page has none there
+            let totals = report_totals::parse(&get("totals").unwrap_or_default());
+            let group = get("group").map(|g| g.trim().to_string()).filter(|g| !g.is_empty());
+            let on_page = |c: &String| group.as_ref().is_none_or(|g| get("layout").as_deref() == Some("table") && !same_name(g, c));
+            // what a column is worked out as doesn't change when groups are hidden
+            let totals: Vec<(&String, &str, bool, report_totals::Kind)> = columns
+                .iter()
+                .filter(|c| on_page(c))
+                .filter_map(|c| totals.iter().rfind(|(name, _)| same_name(name, c)))
+                .map(|(c, total)| {
+                    let list = is_list(&in_column(&table, c));
+                    (c, total.as_str(), list, report_totals::kind_of(&total_cells(&table, c, list)))
+                })
+                .collect();
             // the page has the groups as columns of a board or sections of a table
-            if let Some(group) = get("group").map(|g| g.trim().to_string()).filter(|g| !g.is_empty()) {
+            if let Some(group) = group {
                 table = group_rows(table, &group, &list(&get("groupValues")), &list(&get("groupHidden")));
-                columns.retain(|c| !c.eq_ignore_ascii_case(&group));
+                columns.retain(|c| !same_name(c, &group));
                 columns.insert(0, group);
             }
+            let below = |c: &String| totals.iter().find(|(name, ..)| same_name(name, c));
+            let totals = if columns.iter().any(|c| below(c).is_some()) {
+                let of = |c| {
+                    below(c).map(|(name, total, list, kind)| report_totals::text(lang, total, *kind, &total_cells(&table, name, *list))).unwrap_or_default()
+                };
+                std::iter::once(String::new()).chain(columns.iter().map(of)).collect()
+            } else {
+                Vec::new()
+            };
             Snapshot {
+                totals,
                 title: if labels.is_empty() {
                     tr(lang, "Page properties", &[])
                 } else {
@@ -777,9 +842,9 @@ pub async fn snapshot(
                     .map(|(r, props, typed)| {
                         std::iter::once((r.title.clone(), link(r.id)))
                             .chain(columns.iter().map(|c| {
-                                let text = props.iter().find(|(k, _)| k.eq_ignore_ascii_case(c)).map(|(_, v)| v.clone()).unwrap_or_default();
+                                let text = props.iter().find(|(k, _)| same_name(k, c)).map(|(_, v)| v.clone()).unwrap_or_default();
                                 // web addresses, a person, a file and visible pages stay links; a cell has one target
-                                let target = typed.iter().find(|t| t.key.eq_ignore_ascii_case(c)).and_then(|t| {
+                                let target = typed.iter().find(|t| same_name(&t.key, c)).and_then(|t| {
                                     if let [file] = t.files.as_slice() {
                                         return Some(format!("{base}/api/attachments/{}/content", file.id));
                                     }
@@ -850,6 +915,7 @@ pub async fn snapshot(
                         row.into_iter().skip(usize::from(status == "open")).collect()
                     })
                     .collect(),
+                totals: Vec::new(),
                 empty: tr(lang, "No tasks.", &[]),
             }
         }
@@ -866,6 +932,7 @@ pub async fn snapshot(
                 title: tr(lang, "Decision log", &[]),
                 header: vec![tr(lang, "Decision", &[]), tr(lang, "Page", &[]), tr(lang, "Updated", &[])],
                 rows: rows.into_iter().map(|d| vec![(d.text, None), (d.page_title, link(d.page_id)), (date(d.updated_at), None)]).collect(),
+                totals: Vec::new(),
                 empty: tr(lang, "No decisions recorded yet.", &[]),
             }
         }
@@ -882,6 +949,7 @@ pub async fn snapshot(
                     .into_iter()
                     .map(|(id, name, size)| vec![(name, Some(format!("{base}/api/attachments/{id}/content"))), (human_size(size), None)])
                     .collect(),
+                totals: Vec::new(),
                 empty: tr(lang, "No attachments on this page.", &[]),
             }
         }

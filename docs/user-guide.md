@@ -183,7 +183,8 @@ everyone* in the menu of a head. The button beside the search field lists all co
 *Calculate…* in the menu of a head puts a **total** below its column: how many pages have it filled in or empty, how many
 different values there are, and for numbers the sum, average, smallest and largest, for days the earliest and latest. It
 counts all rows that the search and the filters leave, not only those on this page of the table; in a grouped table
-each group has its own too. A total is – when a value of the column can't be read as a number or a day. The download button beside the search
+each group has its own too. A total is – when a value of the column can't be read as a number or a day. Word and PDF files have the totals of the
+view, over all its rows, in the last row of the table. The download button beside the search
 field (from ten pages on, for those who may export pages) saves these rows as a **CSV** file for a
 spreadsheet, with the columns and the order that you see.
 
