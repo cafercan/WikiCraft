@@ -6398,11 +6398,12 @@ paths:
       - name: max
         in: query
         required: false
-        description: rows
+        description: rows (default 100, at most 2000)
         schema: *id005
       responses:
         '200':
-          description: 'columns, and rows with the page, its properties as text, its typed values, and canEdit: whether the
+          description: 'columns, total: how many pages match, complete: false when there are more pages than the 2000 that
+            a report looks at, and rows with the page, its properties as text, its typed values, and canEdit: whether the
             caller may edit the page'
         4XX:
           description: Error

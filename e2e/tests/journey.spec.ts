@@ -2309,8 +2309,9 @@ test('a properties report with many columns scrolls sideways instead of squeezin
   const wider = () => wrap.evaluate((el) => el.scrollWidth - el.clientWidth)
   await expect(wrap.locator('tr.table-row')).toHaveCount(2)
   await expect(wrap.getByRole('columnheader')).toHaveCount(17)
-  const widths = await wrap.getByRole('columnheader').evaluateAll((cells) => cells.map((c) => c.getBoundingClientRect().width))
-  expect(Math.round(Math.min(...widths))).toBeGreaterThanOrEqual(128)
+  // the names of the properties are on one line
+  const heads = await wrap.getByRole('columnheader').evaluateAll((cells) => cells.map((c) => c.getBoundingClientRect().height))
+  expect(Math.max(...heads)).toBeLessThan(45)
   expect(await wider()).toBeGreaterThan(500)
   await expect(bar).toBeVisible()
   // no label reaches into the next cell
@@ -2325,6 +2326,117 @@ test('a properties report with many columns scrolls sideways instead of squeezin
   await expect(wrap.getByRole('columnheader')).toHaveCount(4)
   expect(await wider()).toBe(0)
   await expect(bar).toHaveCount(0)
+  await ctx.close()
+})
+
+test('a long properties report has pages, says how many rows there are and is sorted by its heads', async ({ browser }) => {
+  const ctx = await browser.newContext({ storageState: ownerState })
+  const headers = { 'x-wikicraft': '1' }
+  const create = async (title: string, parentId?: string) => {
+    const r = await ctx.request.post('/api/pages', { headers, data: { spaceKey: 'PRODUCT', title, parentId, markdown: title } })
+    expect(r.status()).toBe(201)
+    return (await r.json()).id as string
+  }
+  const parent = await create('Parts list')
+  for (let i = 1; i <= 60; i++) {
+    const id = await create(`Part ${String(i).padStart(2, '0')}`, parent)
+    const properties = [{ key: 'Weight', type: 'number', value: 100 - i }, { key: 'Kind', type: 'select', value: 'Screw' }]
+    expect((await ctx.request.put(`/api/pages/${id}/properties`, { headers, data: { properties } })).ok()).toBe(true)
+  }
+  const views = JSON.stringify([{ name: 'List', headings: 'Weight, Kind' }, { name: 'Kinds', headings: 'Weight', group: 'Kind', layout: 'table' }, { name: 'Board', group: 'Kind' }])
+  await ctx.request.put(`/api/pages/${parent}/content`, { headers, data: { content: { type: 'doc', content: [{ type: 'macro', attrs: { name: 'detailssummary', params: { parent: '@self', views } } }] } } })
+
+  const page = await ctx.newPage()
+  await page.goto(`/pages/${parent}`)
+  const report = page.locator('[data-macro="detailssummary"]')
+  const rows = report.locator('tr.table-row')
+  const footer = report.locator('.report-footer')
+  await expect(rows).toHaveCount(50, { timeout: 20_000 })
+  await expect(footer).toContainText('1–50 of 60 pages')
+  // a few columns fit the page
+  expect(await report.locator('.macro-table-wrap').evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0)
+  // the pencil of a cell is beside its number, not on top of it
+  const covered = await rows.first().locator('td[data-num]').evaluate((cell) =>
+    cell.querySelector('.cell-edit')!.getBoundingClientRect().right > cell.querySelector('span')!.getBoundingClientRect().left)
+  expect(covered).toBe(false)
+  await footer.getByRole('button', { name: 'Next page' }).click()
+  await expect(rows).toHaveCount(10)
+  await expect(rows.first()).toContainText('Part 51')
+  await expect(footer).toContainText('51–60 of 60 pages')
+  await expect(footer.getByRole('button', { name: 'Next page' })).toBeDisabled()
+
+  // sorted by a head: all rows, not only those on the page, and from the first page on
+  const weight = report.getByRole('columnheader', { name: 'Weight' })
+  await weight.getByRole('button').click()
+  await expect(weight).toHaveAttribute('aria-sort', 'ascending')
+  await expect(rows.first()).toContainText('Part 60')
+  await weight.getByRole('button').click()
+  await expect(weight).toHaveAttribute('aria-sort', 'descending')
+  await expect(rows.first()).toContainText('Part 01')
+  await weight.getByRole('button').click()
+  await expect(weight).not.toHaveAttribute('aria-sort', /./)
+  await expect(report.getByRole('columnheader', { name: 'Title' })).toHaveAttribute('aria-sort', 'ascending')
+  await report.getByRole('columnheader', { name: 'Title' }).getByRole('button').click()
+  await expect(rows.first()).toContainText('Part 60')
+
+  // the head stays in view below the page header
+  await rows.nth(40).scrollIntoViewIfNeeded()
+  await expect(weight).toBeInViewport()
+
+  // the number of rows is remembered; the order isn't
+  await footer.getByLabel('Rows per page').selectOption('25')
+  await expect(rows).toHaveCount(25)
+  await expect(footer.getByRole('button', { name: '3', exact: true })).toBeVisible()
+  await page.reload()
+  await expect(rows).toHaveCount(25, { timeout: 20_000 })
+  await expect(rows.first()).toContainText('Part 01')
+
+  // paper has all rows
+  await page.evaluate(() => window.dispatchEvent(new Event('beforeprint')))
+  await expect(rows).toHaveCount(60)
+  await expect(footer).toContainText('60 pages')
+  await expect(footer).not.toContainText('of 60')
+  await page.emulateMedia({ media: 'print' })
+  await expect(footer.getByLabel('Rows per page')).toBeHidden()
+  await page.emulateMedia({ media: null })
+  await page.evaluate(() => window.dispatchEvent(new Event('afterprint')))
+  await expect(rows).toHaveCount(25)
+
+  // a group and a column of a board show the rest on demand
+  await report.getByRole('tab', { name: 'Kinds' }).click()
+  await expect(rows).toHaveCount(50)
+  await expect(footer).toContainText('60 pages')
+  await report.getByRole('button', { name: 'Show 10 more' }).click()
+  await expect(rows).toHaveCount(60)
+  await report.getByRole('tab', { name: 'Board' }).click()
+  await expect(report.locator('.props-board-card')).toHaveCount(50)
+  await page.evaluate(() => window.dispatchEvent(new Event('beforeprint')))
+  await expect(report.locator('.props-board-card')).toHaveCount(60)
+  await page.evaluate(() => window.dispatchEvent(new Event('afterprint')))
+  await expect(report.locator('.props-board-card')).toHaveCount(50)
+  await report.getByRole('button', { name: 'Show 10 more' }).click()
+  await expect(report.locator('.props-board-card')).toHaveCount(60)
+
+  // a page added to a long group is there, also when it is not among the first ones
+  await report.getByRole('tab', { name: 'Kinds' }).click()
+  await expect(rows).toHaveCount(50)
+  await report.getByRole('button', { name: 'New page' }).first().click()
+  await report.getByLabel('Title of the new page').fill('Part 99')
+  await report.getByLabel('Title of the new page').press('Enter')
+  await expect(rows).toHaveCount(51)
+  await expect(rows.last()).toContainText('Part 99')
+
+  // an order set in the settings replaces the reader's own, and a click on a head selects nothing
+  await weight.getByText('Weight').click()
+  await expect(rows.first()).toContainText('Part 60')
+  await expect(page.locator('.ProseMirror-selectednode')).toHaveCount(0)
+  await report.getByRole('button', { name: 'View settings' }).click()
+  const settings = report.getByRole('group', { name: 'View settings' })
+  await settings.getByRole('button', { name: 'Sort' }).click()
+  await settings.getByLabel('Sort by').selectOption('Weight')
+  await settings.getByLabel('Order').selectOption('Descending')
+  await expect(weight).toHaveAttribute('aria-sort', 'descending')
+  await expect(rows.first()).toContainText('Part 01')
   await ctx.close()
 })
 
@@ -3301,10 +3413,10 @@ test('a column added to a board while its pages load keeps the other columns', a
   await page.goto(`/pages/${parent}`)
   const report = page.locator('[data-macro="detailssummary"]')
   await expect(report.locator('tr.table-row')).toHaveCount(2)
-  // a second view loads more pages: on a slow connection, the column is added before they are here
+  // on a slow connection, the column is added before the pages are here
   let answer = () => {}
   const held = new Promise<void>((resolve) => { answer = resolve })
-  await page.route('**/api/reports/properties?*max=500*', async (route) => { await held; await route.continue() })
+  await page.route('**/api/reports/properties?*', async (route) => { await held; await route.continue() })
   await report.getByRole('button', { name: 'Add a view' }).click()
   await report.getByRole('group', { name: 'Add a view' }).getByRole('button', { name: 'Board' }).click()
   await report.getByRole('button', { name: 'View settings' }).click()
