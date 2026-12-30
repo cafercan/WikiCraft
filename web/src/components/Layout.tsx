@@ -81,7 +81,8 @@ export default function Layout() {
         e.preventDefault()
         setSearch(true)
       }
-      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.code === 'Backslash') {
+      // (the key with \ is another one on British keyboards, and some keyboards only have it with AltGr)
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && (e.key === '\\' || e.code === 'Backslash')) {
         e.preventDefault()
         setHidden((h) => !h)
       }
