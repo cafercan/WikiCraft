@@ -295,6 +295,38 @@ test('lists go into every selected table cell', async ({ browser }) => {
   await ctx.close()
 })
 
+test('the menus of an image and of a table stay inside the page on a narrow window', async ({ browser }) => {
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
+  const ctx = await browser.newContext({ storageState: ownerState, viewport: { width: 900, height: 720 } })
+  const page = await ctx.newPage()
+  const headers = { 'x-wikicraft': '1' }
+  const add = async (data: object) => (await (await ctx.request.post('/api/pages', { headers, data: { spaceKey: 'PRODUCT', ...data } })).json()).id as string
+  const holder = await add({ title: 'Picture holder' })
+  const [file] = await (await ctx.request.post(`/api/pages/${holder}/attachments`, { headers, multipart: { file: { name: 'dot.png', mimeType: 'image/png', buffer: png } } })).json()
+  const src = `/api/attachments/${file.id}/content`
+  const image = { type: 'image', attrs: { src, alt: 'dot.png', width: 100 } }
+  const cell = (...content: object[]) => ({ type: 'tableCell', content: [{ type: 'paragraph', content }] })
+  const id = await add({ title: 'Pictures at the edge', content: { type: 'doc', content: [{ type: 'table', content: [{ type: 'tableRow', content: [cell(image), cell({ type: 'text', text: 'middle' }), cell(image)] }] }] } })
+  await page.goto(`/pages/${id}`)
+  await expect(page.locator('.ProseMirror[contenteditable="true"] .image-frame img')).toHaveCount(2, { timeout: 20_000 })
+  for (const width of [900, 1280]) {
+    await page.setViewportSize({ width, height: 720 })
+    for (const n of [0, 1]) {
+      await page.locator('.ProseMirror .image-frame').nth(n).click({ position: { x: 75, y: 65 } })
+      for (const menu of ['.image-toolbar', '.table-menu']) {
+        await expect(page.locator(menu)).toBeVisible()
+        await expect(async () => {
+          const area = (await page.locator('.main').boundingBox())!
+          const bar = (await page.locator(menu).boundingBox())!
+          expect(bar.x, menu).toBeGreaterThanOrEqual(area.x)
+          expect(bar.x + bar.width, menu).toBeLessThanOrEqual(area.x + area.width)
+        }).toPass({ timeout: 5000 })
+      }
+    }
+  }
+  await ctx.close()
+})
+
 test('with fixed column widths, resizing a column resizes the table', async ({ browser }) => {
   const ctx = await browser.newContext({ storageState: ownerState })
   const page = await ctx.newPage()

@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom'
 import { NodeViewWrapper, type ReactNodeViewProps } from '@tiptap/react'
 import { AlignCenter, AlignLeft, AlignRight, Captions, Download, ExternalLink, Maximize2, PenTool, Trash2, Type, WrapText, X, ZoomIn, Square } from 'lucide-react'
 import { api, type Attachment } from '../api'
+import { FloatingToolbar } from './FloatingToolbar'
 
 const DrawingEditor = lazy(() => import('./DrawingEditor'))
 
@@ -165,7 +166,7 @@ export function ImageView({ node, updateAttributes, deleteNode, selected, editor
         )}
         {editable && selected && (
           <>
-            <span className="image-toolbar" contentEditable={false}>
+            <FloatingToolbar editor={editor} anchor={frame}>
               {btn(t('Align left'), align === 'left', () => update({ align: 'left' }), <AlignLeft size={15} />)}
               {btn(t('Center'), align === 'center', () => update({ align: 'center' }), <AlignCenter size={15} />)}
               {btn(t('Align right'), align === 'right', () => update({ align: 'right' }), <AlignRight size={15} />)}
@@ -183,7 +184,7 @@ export function ImageView({ node, updateAttributes, deleteNode, selected, editor
               }, <PenTool size={15} />)}
               <span className="sep" />
               {btn(t('Delete image'), false, () => deleteNode(), <Trash2 size={15} />)}
-            </span>
+            </FloatingToolbar>
             <span className="image-resize" contentEditable={false} onPointerDown={startResize} title={t('Drag to resize')} />
             {shown ? <span className="image-size" contentEditable={false}>{t('{shown}px', { shown })}</span> : null}
           </>
