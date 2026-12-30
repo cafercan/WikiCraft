@@ -529,7 +529,7 @@ button.menu-item { width: 100%; border: 0; background: none; font: inherit; colo
   .props-table tfoot { display: table-row-group; }
   .props-table :is(th, td) { position: static !important; }
   .sort-head { min-width: 0 !important; }
-  .props-table .table-add { display: none; }
+  .props-table :is(.table-add, .head-add), .report-tools { display: none; }
   .props-table :is(th, td, .board-tag) { overflow-wrap: break-word !important; }
   .callout, .block-card, pre, table, img { break-inside: avoid; }
   /* these are often longer than a sheet: they break between rows */
@@ -810,6 +810,8 @@ a.menu-item { color: inherit; text-decoration: none; }
 @keyframes block-flash { 0%, 35% { background: color-mix(in srgb, var(--accent) 18%, transparent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 18%, transparent); } 100% { background: transparent; box-shadow: none; } }
 @media (prefers-reduced-motion: reduce) { .ProseMirror .block-flash { animation: none; outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent); } }
 .ProseMirror .ProseMirror-selectednode, .ProseMirror .ProseMirror-selectednoderange { outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 2px; border-radius: 4px; }
+/* (while reading, a click in a report on an included page is no selection of that page) */
+.ProseMirror[contenteditable="false"] > .ProseMirror-selectednode:has(> .include-block), .ProseMirror[contenteditable="false"] > .include-block.ProseMirror-selectednode { outline: none; }
 @media (max-width: 860px) { .drag-handle, .block-link-float { display: none; } }
 .home-tasks { margin-top: 18px; display: flex; flex-direction: column; gap: 2px; }
 .home-tasks > .row { gap: 8px; margin-bottom: 6px; }
@@ -1073,10 +1075,10 @@ button.page-prop-key-btn:hover, button.page-prop-key-btn:focus-visible { backgro
 .macro-table-wrap.wide > .macro-table { overflow: visible; margin: 0; table-layout: auto; border-collapse: separate; border-spacing: 0; }
 .props-table th, .props-table td { border: 0; border-bottom: 1px solid var(--border); padding: 7px 12px; min-width: 0; background: var(--bg); overflow-wrap: anywhere; }
 .props-table > :last-child > tr:last-child > * { border-bottom: 0; }
-.props-table thead th { position: sticky; top: 0; z-index: 2; padding: 0; background: var(--bg-soft); }
+.props-table thead :is(th, .head-add) { position: sticky; top: 0; z-index: 2; padding: 0; background: var(--bg-soft); }
 .props-table tr > :first-child { border-start-start-radius: 0; }
 .props-table thead th:first-child { border-start-start-radius: 9px; }
-.props-table thead th:last-child { border-start-end-radius: 9px; }
+.props-table thead tr > :last-child { border-start-end-radius: 9px; }
 .props-table > :last-child > tr:last-child > :first-child { border-end-start-radius: 9px; }
 .props-table > :last-child > tr:last-child > :last-child { border-end-end-radius: 9px; }
 .sort-head { box-sizing: content-box; display: flex; align-items: center; gap: 6px; width: calc(100% - 24px); padding: 8px 12px; border: 0; background: none; color: var(--text-soft); font: inherit; font-weight: 600; text-align: start; line-height: 1.4; cursor: pointer; }
@@ -1100,6 +1102,10 @@ th:is(:hover, :focus-within) > .head-menu-btn, .head-menu-btn[aria-expanded="tru
 .props-table th[data-drop="after"] { box-shadow: inset -2px 0 0 var(--accent) !important; }
 [dir="rtl"] .props-table th[data-drop="before"] { box-shadow: inset -2px 0 0 var(--accent) !important; }
 [dir="rtl"] .props-table th[data-drop="after"] { box-shadow: inset 2px 0 0 var(--accent) !important; }
+/* one more column, while the page is edited */
+.macro-table .head-add { width: 36px; min-width: 36px; padding: 0; text-align: center; }
+.head-add button { display: inline-flex; padding: 6px; border: 0; border-radius: 6px; background: none; color: var(--text-soft); cursor: pointer; vertical-align: middle; }
+.head-add button:hover, .head-add button[aria-expanded="true"] { background: var(--bg-hover); color: var(--text); }
 .head-menu { position: fixed; z-index: 60; width: 230px; min-width: 0; box-shadow: var(--shadow); }
 .head-menu .menu-item, .columns-menu .view-menu > .menu-item { width: 100%; border: 0; background: none; color: var(--text); font: inherit; font-size: 14px; text-align: start; }
 .head-menu .menu-item:hover:not(:disabled) { background: var(--bg-hover); }
@@ -1122,7 +1128,7 @@ th:is(:hover, :focus-within) > .head-menu-btn, .head-menu-btn[aria-expanded="tru
 /* the head stays in view: under the page header when the table fits the page, else in the box that the
    table scrolls in, where the names of the pages stay too */
 .macro-table-wrap.wide[data-fits] { overflow: visible; }
-.macro-table-wrap.wide[data-fits] thead th { top: var(--sticky-top); }
+.macro-table-wrap.wide[data-fits] thead :is(th, .head-add) { top: var(--sticky-top); }
 .macro-table-wrap.wide:not([data-fits]) { max-height: 80vh; overflow: auto; }
 @media (min-width: 601px) {
   .macro-table-wrap.wide:not([data-fits]) :is(thead th:first-child, .cell-title, .table-total > td:first-child) { position: sticky; inset-inline-start: 0; z-index: 1; box-shadow: 1px 0 0 var(--border); }
@@ -1234,6 +1240,12 @@ body:has(.page-preview-resize.dragging) { cursor: col-resize; user-select: none;
 .filter-range { grid-template-columns: 1fr 1fr; }
 .filter-range .input { min-width: 0; }
 .report-tools { display: inline-flex; flex: none; align-items: center; gap: 4px; }
+.report-add { display: inline-flex; margin-inline-start: 4px; }
+.report-add .btn { white-space: nowrap; }
+.report-form { display: grid; gap: 8px; padding: 6px; }
+.report-form label { display: grid; gap: 4px; color: var(--text-soft); }
+.report-form .form-error { color: var(--danger); }
+.report-form .btn { justify-self: end; }
 .report-search { position: relative; display: inline-flex; flex: none; align-items: center; width: 200px; }
 .report-search > svg { position: absolute; inset-inline-start: 9px; color: var(--text-faint); pointer-events: none; }
 .report-search .input { height: 28px; padding-inline: 29px; font-size: 13px; }
@@ -1242,7 +1254,8 @@ body:has(.page-preview-resize.dragging) { cursor: col-resize; user-select: none;
   .report-filters { flex-direction: column-reverse; align-items: stretch; }
   .report-filters .view-pop { position: static; }
   .view-bar:has(> .report-tools) { flex-wrap: wrap; }
-  .view-bar > .report-tools { order: 1; width: 100%; }
+  .view-bar > .report-tools { position: relative; order: 1; width: 100%; }
+  .view-bar > .report-tools .view-pop { position: static; }
   .report-search { flex: 1; }
 }
 .view-tabs { display: flex; flex-wrap: wrap; gap: 2px; }

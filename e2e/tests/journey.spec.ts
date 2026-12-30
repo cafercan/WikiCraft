@@ -2859,6 +2859,126 @@ test('a properties report has totals below its columns, and its rows can be down
   }
 })
 
+test('a properties report gets new rows and columns, a row also where another page includes it', async ({ browser }) => {
+  const ctx = await browser.newContext({ storageState: ownerState })
+  const page = await ctx.newPage()
+  const headers = { 'x-wikicraft': '1' }
+  const create = async (title: string, parentId?: string) => (await (await ctx.request.post('/api/pages', { headers, data: { spaceKey: 'PRODUCT', title, parentId, markdown: title } })).json()).id as string
+  const props = async (id: string) => Object.fromEntries((await (await ctx.request.get(`/api/pages/${id}`)).json()).properties.map((p: { key: string; type: string; value: unknown }) => [p.key, [p.type, p.value]]))
+  const put = (id: string, properties: object[]) => ctx.request.put(`/api/pages/${id}/properties`, { headers, data: { properties } })
+  const report = (params: object) => ({ headers, data: { content: { type: 'doc', content: [{ type: 'macro', attrs: { name: 'detailssummary', params } }] } } })
+  const parent = await create('Repairs')
+  const bridge = await create('Bridge north')
+  const mill = await create('Old mill')
+  for (const [title, state, site] of [['Paint rail', 'Open', bridge], ['Fix lamp', 'Open', mill], ['New sign', 'Done', bridge]]) {
+    await put(await create(title, parent), [{ key: 'State', type: 'select', value: state }, { key: 'Site', type: 'page', value: site }])
+  }
+  await ctx.request.put(`/api/pages/${parent}/content`, report({
+    parent: '@self',
+    views: JSON.stringify([{ name: 'By site', headings: 'State', where: 'State = Open; Site != ', group: 'Site', layout: 'table' }, { name: 'All', headings: 'State, Site' }, { name: 'Late', headings: 'State', where: 'Late = 3; Warden = Olivia Owner' }, { name: 'Open', headings: 'Site', where: 'State = Open | Waiting', group: 'State', groupValues: 'Done, Open', layout: 'table' }]),
+  }))
+  const me = (await (await ctx.request.get('/api/me')).json()).user.id as string
+  await put(await create('Fire drill'), [{ key: 'Late', type: 'number', value: 1 }, { key: 'Warden', type: 'user', value: me }])
+  const overview = await create('Overview of repairs')
+  await ctx.request.put(`/api/pages/${overview}/content`, { headers, data: { content: { type: 'doc', content: [{ type: 'include', attrs: { pageId: parent, title: 'Repairs' } }] } } })
+  const box = page.locator('[data-macro="detailssummary"]')
+  const rows = box.locator('tr.table-row')
+  const title = box.getByLabel('Title of the new page')
+  const found = async (name: string) => (await (await ctx.request.get(`/api/reports/properties?parent=${parent}`)).json()).rows.find((r: { page: { title: string } }) => r.page.title === name).page.id as string
+
+  // on the page that includes the report: the row gets the linked page of its group, and the state of the view
+  await page.goto(`/pages/${overview}`)
+  await expect(rows).toHaveCount(2, { timeout: 20_000 })
+  await expect(box.getByRole('button', { name: 'New column' })).toHaveCount(0)
+  const site = box.locator('tbody').filter({ has: page.getByRole('button', { name: 'Old mill', exact: true }) })
+  await site.getByRole('button', { name: 'New page' }).click()
+  await title.fill('Oil the wheel')
+  await title.press('Enter')
+  await expect(site.locator('tr.table-row')).toHaveCount(2)
+  expect(await props(await found('Oil the wheel'))).toEqual({ Site: ['page', mill], State: ['select', 'Open'] })
+  // above the report, with the group to choose
+  await box.getByRole('button', { name: 'New', exact: true }).click()
+  await title.fill('Clean steps')
+  await box.getByLabel('Group').selectOption('Bridge north')
+  await box.getByRole('button', { name: 'Add', exact: true }).click()
+  await expect(rows).toHaveCount(4)
+  expect(await props(await found('Clean steps'))).toEqual({ Site: ['page', bridge], State: ['select', 'Open'] })
+  // the view shows no pages without a site, so that isn't offered
+  await box.getByRole('button', { name: 'New', exact: true }).click()
+  await expect(box.getByLabel('Group').getByRole('option')).toHaveText(['Bridge north', 'Old mill'])
+  await page.keyboard.press('Escape')
+  // no page is late yet: what the filter asks for has the type it has on other pages. A person can't be
+  // found by name, and the message says that the page isn't here
+  await box.getByRole('tab', { name: 'Late' }).click()
+  await expect(rows).toHaveCount(0)
+  await box.getByRole('button', { name: 'New', exact: true }).click()
+  await title.fill('Lost and found')
+  await title.press('Enter')
+  await expect(page.getByText('“Lost and found” was added, but the filter of this view leaves it out.')).toBeVisible()
+  const lost = (await (await ctx.request.get(`/api/spaces/PRODUCT/tree`)).json()).nodes.find((n: { title: string }) => n.title === 'Lost and found').id as string
+  expect(await props(lost)).toEqual({ Late: ['number', 3], Warden: ['user', null], State: ['select', null] })
+  // grouped by what the filter asks for: the first group, not a page without a value
+  await box.getByRole('tab', { name: 'Open' }).click()
+  await expect(rows).toHaveCount(4)
+  await box.getByRole('button', { name: 'New', exact: true }).click()
+  await title.fill('Sweep path')
+  await title.press('Enter')
+  await expect(rows).toHaveCount(5)
+  expect((await props(await found('Sweep path'))).State).toEqual(['select', 'Open'])
+
+  // a column, while the page of the report is edited
+  await page.goto(`/pages/${parent}`)
+  await box.getByRole('tab', { name: 'All' }).click()
+  await expect(rows).toHaveCount(7, { timeout: 20_000 })
+  await box.getByRole('button', { name: 'New column', exact: true }).click()
+  const form = page.getByRole('group', { name: 'New column' })
+  await expect(form.getByLabel('Name of the new column')).toBeFocused()
+  await page.keyboard.type('state')
+  await expect(form).toContainText('This table already has a column with that name.')
+  await expect(form.getByRole('button', { name: 'Add' })).toBeDisabled()
+  await form.getByLabel('Name of the new column').fill('Cost, net')
+  await form.getByLabel('Property type').selectOption('number')
+  await form.getByRole('button', { name: 'Add' }).click()
+  await expect(form).toHaveCount(0)
+  const heads = box.locator('thead th[aria-label]')
+  await expect(heads).toHaveCount(4)
+  await expect(heads.last()).toHaveAttribute('aria-label', 'Cost, net')
+  // it has its type in the other rows
+  const cell = rows.filter({ hasText: 'New sign' }).locator('td').nth(3)
+  await cell.click()
+  await page.getByRole('dialog').getByLabel('Value').fill('12.5')
+  await page.getByRole('dialog').getByLabel('Value').press('Enter')
+  await expect(cell).toHaveText('12.5')
+  expect((await props(await found('New sign')))['Cost, net']).toEqual(['number', 12.5])
+  // from the list of columns: one that pages have already comes with its type
+  await box.getByRole('button', { name: 'Columns' }).click()
+  await box.getByRole('button', { name: 'New column…' }).click()
+  await box.getByLabel('Name of the new column').fill('Due')
+  await box.getByLabel('Property type').selectOption('date')
+  await box.getByLabel('Name of the new column').press('Enter')
+  await expect(heads).toHaveCount(5)
+  await page.keyboard.press('Escape')
+  await expect.poll(async () => JSON.stringify((await (await ctx.request.get(`/api/pages/${parent}`)).json()).content), { timeout: 20_000 }).toContain('State, Site, Cost%2C net, Due')
+
+  // a new row starts with all columns, and others see them
+  await page.getByRole('button', { name: 'Done editing' }).click()
+  await expect(box.getByRole('button', { name: 'New column' })).toHaveCount(0)
+  await box.getByRole('button', { name: 'New page' }).click()
+  await title.fill('Grease hinges')
+  await title.press('Enter')
+  await expect(rows).toHaveCount(8)
+  expect(await props(await found('Grease hinges'))).toEqual({ State: ['select', null], Site: ['page', null], 'Cost, net': ['number', null], Due: ['date', null] })
+  await ctx.close()
+
+  // who can't edit the page gets neither
+  const reader = await browser.newContext()
+  const other = await reader.newPage()
+  await other.goto(`/pages/${parent}`)
+  await expect(other.getByRole('button', { name: 'New', exact: true })).toHaveCount(0)
+  await expect(other.getByRole('button', { name: 'New page' })).toHaveCount(0)
+  await reader.close()
+})
+
 test('a multi-select property takes several labels, and a board shows the page in the column of each', async ({ browser }) => {
   const ctx = await browser.newContext({ storageState: ownerState })
   const headers = { 'x-wikicraft': '1' }

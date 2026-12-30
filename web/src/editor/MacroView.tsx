@@ -22,6 +22,7 @@ import { csvOf, download, parseTotals, rowsOnce, totalName, totalOf, totalsParam
 import { conditionsWith, filterRows, ReportFilters, ReportSearch, searchRows, useOwn, useReportFilters } from './ReportFilters'
 import { find, holdsSeveral, isList, nameFromList, namesParam, parts, same, setFor, typeOf, valuesOf, type ReportPage, type ReportRow } from './reportRows'
 import { TableScrollbar } from './TableScrollbar'
+import { AddRow, canHoldLabel, mayHave, valueFor, wanted } from './ReportAdd'
 import { AT_FIRST, keepSelection, pagerSizes, ReportFooter, ShowMore, shownOf, usePrinting } from './ReportPaging'
 
 type Params = Record<string, string>
@@ -142,9 +143,6 @@ function ReportValue({ row, col, list, short, colors }: { row: ReportRow; col: s
   return prop && prop.value !== null ? <PropertyValue prop={prop} /> : <>{text}</>
 }
 
-/** Property types whose value a board can set. */
-const canHoldLabel = (type?: string) => type === 'select' || type === 'multiselect' || type === 'text'
-
 /** How the parameters name the column of pages without a value. */
 const NO_VALUE = '@none'
 
@@ -244,7 +242,7 @@ function WideTable({ style, children }: { style?: React.CSSProperties; children:
 /** A properties report as a board: a column for each value of the property `group`. Moving a
  *  card to another column gives its page that value. `first` orders the columns and can give
  *  them a colour (`Done:green`). */
-function PropertiesBoard({ rows, listed, group, first, unused, hidden, hideEmpty, fields, colors, addUnder, onAdded, onColumns, direct, onPreview, queryKey }: { rows: ReportRow[]; listed: ReportRow[]; group: string; first: string[]; unused?: Unused; hidden: string[]; hideEmpty: boolean; fields: string[]; colors: LabelColors; addUnder?: Page; onAdded: (id: string) => void; onColumns?: (columns: BoardColumn[]) => void; direct: boolean; onPreview: (page: ReportRow['page']) => void; queryKey: unknown[] }) {
+function PropertiesBoard({ rows, listed, group, first, unused, hidden, hideEmpty, fields, colors, onAdd, fresh, onColumns, direct, onPreview, queryKey }: { rows: ReportRow[]; listed: ReportRow[]; group: string; first: string[]; unused?: Unused; hidden: string[]; hideEmpty: boolean; fields: string[]; colors: LabelColors; onAdd?: (title: string, group: string) => void; fresh: string[]; onColumns?: (columns: BoardColumn[]) => void; direct: boolean; onPreview: (page: ReportRow['page']) => void; queryKey: unknown[] }) {
   const qc = useQueryClient()
   const toast = useToast()
   const [over, setOver] = useState<string | null>(null)
@@ -285,17 +283,9 @@ function PropertiesBoard({ rows, listed, group, first, unused, hidden, hideEmpty
     }
     await qc.invalidateQueries({ queryKey })
   }
-  const add = async (title: string, value: string) => {
+  const add = (title: string, value: string) => {
     setAdding(null)
-    if (!title.trim() || !addUnder) return
-    try {
-      const type = rows.map((r) => find(r.values, group)?.type).find(canHoldLabel) ?? 'select'
-      onAdded(await addPage(addUnder, title.trim(), [{ key: group, type, value: value || null }]))
-      qc.invalidateQueries({ queryKey: ['tree'] })
-    } catch (e) {
-      toast(e instanceof Error ? e.message : tr('error'))
-    }
-    await qc.invalidateQueries({ queryKey })
+    onAdd?.(title, value)
   }
   const board = useScrollbar()
   return (
@@ -317,7 +307,7 @@ function PropertiesBoard({ rows, listed, group, first, unused, hidden, hideEmpty
               onDragStart={(e) => { e.stopPropagation(); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', name); setDraggedCol(name) }}
               onDragEnd={() => { setDraggedCol(null); setOver(null) }}
             ><BoardTag text={name || tr('No value')} color={color} dot /><span className="board-count">{cards.length}</span></header>
-            {(printing ? cards : shownOf(cards, more[name] ?? AT_FIRST, kept)).map((r) => (
+            {(printing ? cards : shownOf(cards, more[name] ?? AT_FIRST, [...kept, ...fresh])).map((r) => (
               <div
                 key={r.page.id}
                 className="props-board-card"
@@ -343,8 +333,8 @@ function PropertiesBoard({ rows, listed, group, first, unused, hidden, hideEmpty
               </div>
             ))}
             {!printing && <ShowMore shown={more[name] ?? AT_FIRST} of={cards.length} onMore={(n) => setMore({ ...more, [name]: n })} />}
-            {addUnder && name && (adding === name ? (
-              <NewPageInput onAdd={(title) => void add(title, name)} onClose={() => setAdding(null)} />
+            {onAdd && name && valueFor(rows, group, name) !== undefined && (adding === name ? (
+              <NewPageInput onAdd={(title) => add(title, name)} onClose={() => setAdding(null)} />
             ) : (
               <button className="board-add" onClick={() => setAdding(name)}><Plus size={14} aria-hidden="true" /> {tr('New page')}</button>
             ))}
@@ -377,7 +367,7 @@ function PageLink({ page, direct, onOpen, children, ...rest }: { page: ReportRow
 /** A properties report as a table. With a `group` it has a section for each value, which folds;
  *  what a reader folds is remembered in the browser under `memory`. `shown`: the rows of this page
  *  of the table, when it has no groups. */
-function PropertiesTable({ rows, listed, shown, columns, title, group, groups, sort, viewSort, widths, actions, colors, memory, addUnder, onAdded, direct, onPreview }: { rows: ReportRow[]; listed: ReportRow[]; shown: ReportRow[]; columns: string[]; title: string; group: string; groups: ReturnType<typeof groupRows>; sort: Sort[]; viewSort: Sort[]; widths: Widths; actions: ColumnActions; colors: LabelColors; memory?: string; addUnder?: Page; onAdded: (id: string) => void; direct: boolean; onPreview: (page: ReportRow['page']) => void }) {
+function PropertiesTable({ rows, listed, shown, columns, title, group, groups, sort, viewSort, widths, actions, colors, memory, onAdd, fresh, direct, onPreview }: { rows: ReportRow[]; listed: ReportRow[]; shown: ReportRow[]; columns: string[]; title: string; group: string; groups: ReturnType<typeof groupRows>; sort: Sort[]; viewSort: Sort[]; widths: Widths; actions: ColumnActions; colors: LabelColors; memory?: string; onAdd?: (title: string, group: string) => void; fresh: string[]; direct: boolean; onPreview: (page: ReportRow['page']) => void }) {
   const qc = useQueryClient()
   const toast = useToast()
   const [editing, setEditing] = useState<{ row: ReportRow; col: string; cell: HTMLElement } | null>(null)
@@ -396,14 +386,13 @@ function PropertiesTable({ rows, listed, shown, columns, title, group, groups, s
     if (memory) localStorage.setItem(memory, JSON.stringify(next))
   }
   const [more, setMore] = useState<Record<string, number>>({})
-  const [kept, setKept] = useState<string[]>([])
   const printing = usePrinting()
   // (not again for each step while a width is dragged)
   const lists = useMemo(() => new Set(columns.filter((c) => isList(rows, c))), [rows, columns.join()])
   const types = columns.map((c) => typeOf(rows, c))
   // of all rows: the columns stay as they are on the next page
   const chars = useMemo(() => columnWidths(rows, columns, lists), [rows, columns.join(), lists])
-  const sizing = useWidths(columns, chars, widths, actions.onWidths)
+  const sizing = useWidths(columns, chars, widths, actions.onWidths, !!actions.newColumn)
   // a value from a table in the page itself is changed there
   const editable = (r: ReportRow, c: string) => !!r.canEdit && (!!find(r.values, c) || find(r.properties, c) === undefined)
   const edit = (row: ReportRow, col: string, cell: HTMLElement) => setEditing({ row, col, cell })
@@ -436,23 +425,13 @@ function PropertiesTable({ rows, listed, shown, columns, title, group, groups, s
   })
   const add = (name: string, value: string) => {
     setAdding(null)
-    if (!name.trim() || !addUnder) return
-    const empty = columns.map((key) => ({ key, type: typeOf(rows, key) ?? 'text', value: null }))
-    void run(async () => {
-      try {
-        const id = await addPage(addUnder, name.trim(), group ? [{ key: group, type: typeOf(rows, group) ?? 'select', value: value || null }, ...empty] : empty)
-        setKept((ids) => [...ids, id])
-        onAdded(id)
-      } finally {
-        qc.invalidateQueries({ queryKey: ['tree'] })
-      }
-    })
+    onAdd?.(name, value)
   }
-  // people, files and linked pages have no value that a group's name could give a new page
-  const canAdd = (value: string) => !!addUnder && (!value || canHoldLabel(typeOf(rows, group) ?? 'select'))
-  const addLine = (value: string) => canAdd(value) && (
+  const span = columns.length + (actions.newColumn ? 2 : 1)
+  const end = actions.newColumn && <td className="head-add" />
+  const addLine = (value: string) => onAdd && valueFor(rows, group, value) !== undefined && (
     <tr className="table-add">
-      <td colSpan={columns.length + 1}>
+      <td colSpan={span}>
         {adding === value ? (
           <NewPageInput onAdd={(name) => add(name, value)} onClose={() => setAdding(null)} />
         ) : (
@@ -479,6 +458,7 @@ function PropertiesTable({ rows, listed, shown, columns, title, group, groups, s
           <button className="cell-edit" title={tr('Change')} aria-label={tr('Change {property} of “{title}”', { property: c, title: r.page.title })} onClick={(e) => edit(r, c, e.currentTarget.parentElement!)}><Pencil size={13} aria-hidden="true" /></button>
         </td>
       ))}
+      {end}
     </tr>
   )
   // of all rows that are listed, not only of those on this page of the table
@@ -490,6 +470,7 @@ function PropertiesTable({ rows, listed, shown, columns, title, group, groups, s
         const type = total && actions.totalType(c)
         return <td key={c} data-num={types[i] === 'number' || undefined}>{total && <><span className="faint">{totalName(total, type)}</span> {totalOf(of, c, total, type, lists.has(c)) || '–'}</>}</td>
       })}
+      {end}
     </tr>
   )
   const allTotals = totalLine(group ? rowsOnce(groups) : listed)
@@ -504,15 +485,15 @@ function PropertiesTable({ rows, listed, shown, columns, title, group, groups, s
         return (
           <tbody key={g.name}>
             <tr className="table-group">
-              <th scope="rowgroup" colSpan={columns.length + 1} data-color={g.color}>
+              <th scope="rowgroup" colSpan={span} data-color={g.color}>
                 <div>
                   <button aria-expanded={open} onClick={() => toggle(g.name)}><ChevronRight size={15} aria-hidden="true" /><BoardTag text={g.name || tr('No value')} color={g.color} dot /></button>
                   <span className="board-count">{g.rows.length}</span>
                 </div>
               </th>
             </tr>
-            {open && shownOf(g.rows, most, kept).map(line)}
-            {open && g.rows.length > most && <tr className="table-add"><td colSpan={columns.length + 1}><ShowMore shown={most} of={g.rows.length} onMore={(n) => setMore({ ...more, [key(g.name)]: n })} /></td></tr>}
+            {open && shownOf(g.rows, most, fresh).map(line)}
+            {open && g.rows.length > most && <tr className="table-add"><td colSpan={span}><ShowMore shown={most} of={g.rows.length} onMore={(n) => setMore({ ...more, [key(g.name)]: n })} /></td></tr>}
             {open && groups.length > 1 && totalLine(g.rows)}
             {open && addLine(g.name)}
           </tbody>
@@ -618,6 +599,7 @@ function PropertiesReport({ id, params, page, onParams }: { id?: string; params:
     if (!document.activeElement || document.activeElement === document.body || document.activeElement.closest('.page-preview')) (opener.current as HTMLElement | null)?.focus({ preventScroll: true })
     setPreviewed(null)
   }
+  const qc = useQueryClient()
   const toast = useToast()
   const reportUrl = (where: string) => `/reports/properties?${qs({ labels: spec.labels.join(','), spaces: spec.spaces.join(','), where: where || undefined, parent, max, sort: 'title' })}`
   const queryKey = ['report-props', spec.labels, spec.spaces, where, parent, max]
@@ -689,9 +671,46 @@ function PropertiesReport({ id, params, page, onParams }: { id?: string; params:
     setFirstRow(addedAt)
     setAdded('')
   }, [addedAt])
-  const onAdded = (page: string) => {
-    setAdded(page)
-    setFresh((pages) => [...pages, page])
+  // a report lists only pages with properties: a new one gets its columns, if empty, and what the view asks for
+  const given = isBoard(view) ? headings : columns
+  const addUnder = parent && page?.access.edit && can(page.access, 'page.add') && q.data && !q.data.otherFilter && (group || given.length || wanted(where).length) ? page : undefined
+  // another view can be open by the time something is saved
+  const latest = useRef<{ where: string; showColumn: (view: string, before: string[], name: string) => void }>({ where, showColumn: () => {} })
+  /** Adds a page to the report, in a group of it, with what the view asks of its pages. */
+  const addRow = async (title: string, value: string) => {
+    const name = title.trim()
+    if (!name || !addUnder) return
+    const properties = new Map<string, { key: string; type: PropertyType; value: PropertyData }>()
+    const asked = wanted(where)
+    try {
+      // a property that no page here has can have a type on other pages of the space
+      const unknown = [group, ...asked.map((c) => c.key), ...given].some((c) => c && !typeOf(rows, c))
+      const uses = unknown ? await qc.fetchQuery({ queryKey: ['space-properties', addUnder.spaceKey], queryFn: () => api.get<{ key: string; type: PropertyType }[]>(`/spaces/${addUnder.spaceKey}/properties`), staleTime: 30_000 }) : []
+      const set = (key: string, text: string, usual: PropertyType) => {
+        const type = typeOf(rows, key) ?? uses.find((u) => same(u.key, key))?.type ?? usual
+        if (!properties.has(key.toLowerCase())) properties.set(key.toLowerCase(), { key, type, value: valueFor(rows, key, text, type) ?? null })
+      }
+      if (group && value) {
+        set(group, value, 'select')
+        // (a person or page that no row has yet)
+        if (properties.get(group.toLowerCase())?.value === null) throw new Error(tr('It isn’t clear which “{name}” is meant.', { name: value }))
+      }
+      for (const c of asked) set(c.key, c.value, 'select')
+      if (group) set(group, '', 'select')
+      for (const c of given) set(c, '', 'text')
+      const id = await addPage(addUnder, name, [...properties.values()])
+      setAdded(id)
+      setFresh((pages) => [...pages, id])
+      await qc.invalidateQueries({ queryKey: ['report-props'] })
+      // (not when a limit leaves it out, or another view is open by now)
+      const now = qc.getQueryData<{ rows: ReportRow[]; total: number; complete: boolean }>(queryKey)
+      if (latest.current.where === where && now?.complete && now.total <= now.rows.length && !now.rows.some((r) => r.page.id === id)) toast(tr('“{title}” was added, but the filter of this view leaves it out.', { title: name }))
+    } catch (e) {
+      toast(e instanceof Error ? e.message : tr('error'))
+      qc.invalidateQueries({ queryKey: ['report-props'] })
+    } finally {
+      qc.invalidateQueries({ queryKey: ['tree'] })
+    }
   }
   const first = csv(view.groupValues)
   // columns without a page: their colours don't come with the rows
@@ -751,14 +770,51 @@ function PropertiesReport({ id, params, page, onParams }: { id?: string; params:
   const plain = views.length === 1 && !group && !view.name
   // a short report needs no search
   const tools = !!q.data && !q.data.otherFilter && (rows.length >= 10 || narrowed)
-  const columnsMenu = !isBoard(view) && <ColumnsMenu columns={columns} known={(q.data?.columns ?? []).filter((c) => !same(c, group))} onColumns={(next) => changeColumns({ headings: namesParam(next) })} onReset={own && (() => setOwnColumns())} />
-  const searchField = !tools ? own && rows.length > 0 && <span className="report-tools">{columnsMenu}</span> : (
+  // the type of a property is that of a page that has it, if empty: a new one is given to one of them
+  const typed = (property: string) => typeOf(rows, property)
+  const lender = rows.find((r) => r.canEdit)
+  const newColumn = onParams && !isBoard(view) && lender ? {
+    space: lender.page.spaceKey,
+    taken: [...columns, group].filter(Boolean),
+    hidden: (q.data?.columns ?? []).filter((c) => ![...columns, group].some((x) => same(x, c))).map((name) => ({ name, type: typed(name) })),
+    onAdd: async (name: string, type: PropertyType) => {
+      try {
+        // (a property from a table in the pages has no type, and must not get another value)
+        if (!q.data?.columns.some((c) => same(c, name))) {
+          await setProperty(lender.page.id, name, type, null)
+          qc.invalidateQueries({ queryKey: ['page', lender.page.id] })
+          qc.invalidateQueries({ queryKey: ['space-properties', lender.page.spaceKey] })
+          await qc.invalidateQueries({ queryKey: ['report-props'] })
+        }
+        latest.current.showColumn(viewName(view), columns, name)
+        return true
+      } catch (e) {
+        toast(e instanceof Error ? e.message : tr('error'))
+        return false
+      }
+    },
+  } : undefined
+  latest.current = {
+    where,
+    showColumn: (of, before, name) => {
+      const i = views.findIndex((v) => viewName(v) === of)
+      if (i === at) change({ headings: namesParam([...columns.filter((c) => !same(c, name)), name]) })
+      else saveViews(views.map((v, j) => (j === i ? { ...v, headings: namesParam([...before, name]) } : v)))
+    },
+  }
+  const columnsMenu = !isBoard(view) && <ColumnsMenu newColumn={newColumn} columns={columns} known={(q.data?.columns ?? []).filter((c) => !same(c, group))} onColumns={(next) => changeColumns({ headings: namesParam(next) })} onReset={own && (() => setOwnColumns())} />
+  const hasColumnsMenu = tools || (!!own && rows.length > 0) || !!newColumn
+  // pages without a value are offered as well, unless the view doesn't show them
+  const noGroup = !csv(view.groupHidden).some((h) => same(h, NO_VALUE))
+  const addTo = group ? [...new Set([...groups.map((g) => g.name), ...(noGroup ? [''] : [])])].filter((g) => mayHave(where, group, g) && valueFor(rows, group, g) !== undefined) : undefined
+  const searchField = (hasColumnsMenu || addUnder) && (
     <span className="report-tools">
-      <ReportSearch key={viewName(view)} value={search} onChange={(text) => look(() => setSearch(text))} />
-      {columnsMenu}
-      {!isBoard(view) && features.exports !== false && can(page?.access, 'export') && (
+      {tools && <ReportSearch key={viewName(view)} value={search} onChange={(text) => look(() => setSearch(text))} />}
+      {hasColumnsMenu && columnsMenu}
+      {tools && !isBoard(view) && features.exports !== false && can(page?.access, 'export') && (
         <button className="icon-btn" ref={keepSelection} title={tr('Download the table as CSV')} aria-label={tr('Download the table as CSV')} disabled={!listed.length} onClick={() => download(`${page?.title ?? ''} ${plain ? '' : viewName(view)}`, csvOf(group ? rowsOnce(groups) : listed, params.firstcolumn || tr('Title'), group ? [group, ...columns] : columns))}><Download size={15} /></button>
       )}
+      {addUnder && <AddRow key={`add ${viewName(view)}`} groups={addTo} onAdd={(title, value) => void addRow(title, value)} />}
     </span>
   )
   const bar = !plain || !!onParams
@@ -770,9 +826,9 @@ function PropertiesReport({ id, params, page, onParams }: { id?: string; params:
     totals,
     totalType: (col) => totalType(rows, col),
     onTotal: (col, total) => changeColumns({ totals: totalsParam(withTotal(totals, col, total)) }),
+    newColumn,
     onReset: own && (() => setOwnColumns()),
   }
-  const typed = (property: string) => typeOf(rows, property)
   return (
     <>
       {bar && <div className="row view-bar">
@@ -868,8 +924,8 @@ function PropertiesReport({ id, params, page, onParams }: { id?: string; params:
           hideEmpty={view.hideEmpty === 'true'}
           fields={headings}
           colors={colors}
-          addUnder={onParams && parent ? page : undefined}
-          onAdded={onAdded}
+          onAdd={addUnder && addRow}
+          fresh={fresh}
           onColumns={onParams ? (c) => change({ groupValues: columnParam(c) }) : undefined}
           direct={!!openIn}
           onPreview={setPreview}
@@ -893,8 +949,8 @@ function PropertiesReport({ id, params, page, onParams }: { id?: string; params:
           actions={actions}
           colors={colors}
           memory={id && `wc-closed-${id}-${viewName(view)}`}
-          addUnder={onParams && parent ? page : undefined}
-          onAdded={onAdded}
+          onAdd={addUnder && addRow}
+          fresh={fresh}
           direct={!!openIn}
           onPreview={setPreview}
         />

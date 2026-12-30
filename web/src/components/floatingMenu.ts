@@ -1,15 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
 
 /** A menu at the end of the document, below its button: a table would cut it off where it
- *  scrolls. `width` and `height` are about those of the menu. */
-export function useFloatingMenu(width: number, height: number) {
+ *  scrolls. `width` and `height` are about those of the menu. In a `form` the arrow keys are those of
+ *  its fields. */
+export function useFloatingMenu(width: number, height: number, form = false) {
   const button = useRef<HTMLButtonElement>(null)
   const menu = useRef<HTMLDivElement>(null)
   const [place, setPlace] = useState<DOMRect | null>(null)
   const open = !!place
   useEffect(() => {
     if (!open) return
-    menu.current?.querySelector<HTMLElement>('a, button')?.focus({ preventScroll: true })
+    menu.current?.querySelector<HTMLElement>(form ? 'input' : 'a, button')?.focus({ preventScroll: true })
     const close = () => setPlace(null)
     const move = () => { if (button.current?.isConnected) setPlace(button.current.getBoundingClientRect()) }
     const away = (e: PointerEvent) => { if (!menu.current?.contains(e.target as Node) && !button.current?.contains(e.target as Node)) close() }
@@ -22,11 +23,11 @@ export function useFloatingMenu(width: number, height: number) {
         return
       }
       const step = e.key === 'ArrowDown' || (e.key === 'Tab' && !e.shiftKey) ? 1 : e.key === 'ArrowUp' || e.key === 'Tab' ? -1 : 0
-      if (!step) return
+      if (!step || (form && e.key !== 'Tab')) return
       // round and round: the menu is at the end of the document, not beside its button
       e.preventDefault()
       e.stopPropagation()
-      const items = [...menu.current?.querySelectorAll<HTMLElement>('a, button:not(:disabled)') ?? []]
+      const items = [...menu.current?.querySelectorAll<HTMLElement>('a, :is(button, input, select):not(:disabled)') ?? []]
       const at = items.indexOf(document.activeElement as HTMLElement)
       items.at((Math.max(at, step < 0 ? 0 : -1) + step) % items.length)?.focus()
     }

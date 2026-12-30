@@ -202,7 +202,7 @@ As a **board**, the report has a column for each value of a property, such as *S
 card to another column, or use its **…** menu, to give the page that value; this is only offered
 for pages you may edit. A property that holds several values (a multi-select, files, several persons, or text like `Ann,
 Ben`) puts the page in the column of each. Columns can be moved, hidden and coloured, and *New page* in a column adds a page
-with that value when the board shows the pages below this one.
+with that value when the board shows the pages below its page.
 
 A **table** can be grouped too (*View settings → Group*): it then has a section for each value, with the
 number of its pages. Click a section's name to fold it; what you fold is remembered in your browser.
@@ -210,8 +210,13 @@ Switching a view between table and board keeps its groups, their order and their
 
 Click a **cell** of a table to change that property of the page, if you may edit the page: pick a value
 used before or enter one. `Enter` or a click elsewhere saves, `Esc` leaves it as it was. While you edit
-the page with the report, *New page* at the end of the table, or of a group, adds a page when the
-report shows the pages below this one.
+the page with the report, the **+** after the last column (or *New column…* in the list of columns) adds a
+**column**: a property with a name and a type, which you then fill in for each page.
+
+A report of the pages below its page can get a new **row** without editing the page, also where another page includes
+it: *New* above the report, or *New page* at the end of the table or of a group, adds a page below. It gets the
+value of its group, and what the filter of the view asks for with *is*. This is offered to those who may edit the
+page of the report and add pages to its space.
 
 The button that appears beside the name of a row or card opens its page **beside this one**, to read it and
 change its properties without leaving the table. `Esc` closes it. With *View settings → Open pages*, a click
