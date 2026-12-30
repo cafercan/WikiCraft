@@ -233,8 +233,11 @@ table.list tr:hover td { background: var(--bg-soft); }
 .backlinks { display: flex; gap: 4px 12px; flex-wrap: wrap; align-items: center; margin-top: 12px; font-size: 13px; }
 .backlinks .backlink { color: var(--text-soft); text-decoration: none; border-bottom: 1px dotted var(--border-strong, var(--border)); }
 .backlinks .backlink:hover { color: var(--accent); border-bottom-color: currentColor; }
-.with-panel { display: grid; grid-template-columns: 1fr 360px; min-height: 100%; }
+/* minmax(0, …): wide content must not push the panel out of view */
+.with-panel { display: grid; grid-template-columns: minmax(0, 1fr) 360px; min-height: 100%; }
 .side-panel { border-inline-start: 1px solid var(--border); background: var(--bg-soft); padding: 14px; overflow-y: auto; position: sticky; top: 0; height: calc(100vh - 48px); }
+/* scrollbars that lie over the content (Firefox, macOS): keeps the panel's beside the page's, not below it */
+.side-panel { border-inline-end: 14px solid transparent; padding-inline-end: 4px; }
 .side-panel h3 { margin: 0 0 12px; font-size: 15px; display: flex; align-items: center; gap: 8px; }
 
 /* ---------- editor (ProseMirror) ---------- */
@@ -505,7 +508,7 @@ button.menu-item { width: 100%; border: 0; background: none; font: inherit; colo
   .shell.sidebar-open .sidebar { display: flex; position: fixed; top: 48px; bottom: 0; inset-inline-start: 0; width: 85vw; z-index: 40; box-shadow: var(--shadow); }
   .topbar .logo { width: auto; }
   .page-wrap { padding: 12px 18px 100px; }
-  .with-panel { grid-template-columns: 1fr; }
+  .with-panel { grid-template-columns: minmax(0, 1fr); }
   .side-panel { position: fixed; inset: 48px 0 0 auto; width: 92vw; z-index: 30; height: auto; }
   .content-pad { padding: 18px; }
   .search-trigger { width: auto; flex: 1; }
