@@ -13,6 +13,8 @@ import { ChevronDown, ChevronUp, Replace, X } from 'lucide-react'
 interface Match {
   from: number
   to: number
+  /** covers a mention, status or issue, whose text can't be replaced */
+  fixed: boolean
 }
 
 interface FindState {
@@ -25,7 +27,15 @@ interface FindState {
 
 export const findKey = new PluginKey<FindState>('findReplace')
 
-/** Matches of `query` in text, joined across adjacent text nodes (marks) of each block. */
+/** What readers see of an inline node that isn't text: a mention, a status or an issue. */
+function shownText(node: PMNode): string {
+  if (node.type.name === 'mention') return `@${node.attrs.label ?? ''}`
+  if (node.type.name === 'status') return String(node.attrs.text ?? '')
+  if (node.type.name === 'issue') return String(node.attrs.key ?? '')
+  return ''
+}
+
+/** Matches of `query` in text, joined across adjacent text nodes (marks) and mentions of each block. */
 export function findMatches(doc: PMNode, query: string, caseSensitive: boolean): Match[] {
   const out: Match[] = []
   if (!query) return out
@@ -33,7 +43,8 @@ export function findMatches(doc: PMNode, query: string, caseSensitive: boolean):
   doc.descendants((node, pos) => {
     if (!node.isTextblock) return true
     let run = ''
-    let start = -1
+    // where the text of the run is in the document: a node such as a mention is one position long
+    let parts: { at: number; length: number; pos: number; fixed: boolean }[] = []
     const flush = () => {
       if (run) {
         const hay = caseSensitive ? run : run.toLowerCase()
@@ -41,21 +52,27 @@ export function findMatches(doc: PMNode, query: string, caseSensitive: boolean):
         if (hay.length === run.length) {
           let i = hay.indexOf(q)
           while (i !== -1 && out.length < 5000) {
-            out.push({ from: start + i, to: start + i + q.length })
+            const end = i + q.length
+            const hit = parts.filter((p) => p.at < end && p.at + p.length > i)
+            const first = hit[0]
+            const last = hit[hit.length - 1]
+            out.push({
+              from: first.fixed ? first.pos : first.pos + i - first.at,
+              to: last.fixed ? last.pos + 1 : last.pos + end - last.at,
+              fixed: hit.some((p) => p.fixed),
+            })
             i = hay.indexOf(q, i + q.length)
           }
         }
       }
       run = ''
-      start = -1
+      parts = []
     }
     node.forEach((child, offset) => {
-      if (child.isText) {
-        if (start === -1) start = pos + 1 + offset
-        run += child.text ?? ''
-      } else {
-        flush()
-      }
+      const text = child.isText ? (child.text ?? '') : shownText(child)
+      if (!text) return flush()
+      parts.push({ at: run.length, length: text.length, pos: pos + 1 + offset, fixed: !child.isText })
+      run += text
     })
     flush()
     return false
@@ -97,6 +114,20 @@ export const FindReplace = Extension.create({
   },
 })
 
+/** Scrolls to the current match. The editor's own scrolling only works while it has the focus, and
+ *  here the search field has it. A closed expand section around the match opens, for this reader only. */
+function revealCurrent(editor: Editor) {
+  const el = editor.view.dom.querySelector<HTMLElement>('.find-current')
+  if (!el) return
+  for (let d = el.closest('[data-type="details"]'); d; d = d.parentElement?.closest('[data-type="details"]') ?? null) {
+    const content = d.querySelector<HTMLElement>(':scope > div > [data-type="detailsContent"]')
+    if (!content?.hidden || !content.contains(el)) continue
+    d.classList.add('is-open')
+    content.dispatchEvent(new Event('toggleDetailsContent'))
+  }
+  el.scrollIntoView({ block: 'center', inline: 'nearest' })
+}
+
 export function FindBar({ editor, withReplace, initial, onClose }: { editor: Editor; withReplace: boolean; initial: string; onClose: () => void }) {
   const [query, setQuery] = useState(initial)
   const [replacement, setReplacement] = useState('')
@@ -115,8 +146,12 @@ export function FindBar({ editor, withReplace, initial, onClose }: { editor: Edi
     input.current?.select()
   }, [withReplace])
   useEffect(() => {
-    editor.view.dispatch(editor.state.tr.setMeta(findKey, { query, caseSensitive, current: 0 }))
-  }, [editor, query, caseSensitive])
+    // text that was selected when the bar opened: start at that match, not at the first one
+    const { from } = editor.state.selection
+    const current = query && query === initial ? Math.max(0, findMatches(editor.state.doc, query, caseSensitive).findIndex((m) => m.from >= from)) : 0
+    editor.view.dispatch(editor.state.tr.setMeta(findKey, { query, caseSensitive, current }))
+    if (query) revealCurrent(editor)
+  }, [editor, query, caseSensitive, initial])
   // clear the highlights when the bar closes
   useEffect(() => () => {
     if (!editor.isDestroyed) editor.view.dispatch(editor.state.tr.setMeta(findKey, { query: '' }))
@@ -144,17 +179,20 @@ export function FindBar({ editor, withReplace, initial, onClose }: { editor: Edi
     if (!total) return
     const current = (st.current + dir + total) % total
     const m = st.matches[current]
-    editor.view.dispatch(editor.state.tr.setMeta(findKey, { current }).setSelection(TextSelection.create(editor.state.doc, m.from, m.to)).scrollIntoView())
+    editor.view.dispatch(editor.state.tr.setMeta(findKey, { current }).setSelection(TextSelection.create(editor.state.doc, m.from, m.to)))
+    revealCurrent(editor)
   }
   const replaceOne = () => {
     const m = st.matches[st.current]
     if (!m || !editable) return
+    if (m.fixed) return go(1)
     editor.view.dispatch(editor.state.tr.insertText(replacement, m.from, m.to))
+    revealCurrent(editor)
   }
   const replaceAll = () => {
     if (!total || !editable) return
     const tr = editor.state.tr
-    for (const m of [...st.matches].reverse()) tr.insertText(replacement, m.from, m.to)
+    for (const m of st.matches.filter((x) => !x.fixed).reverse()) tr.insertText(replacement, m.from, m.to)
     editor.view.dispatch(tr)
   }
   const close = () => {
