@@ -409,8 +409,12 @@ a.roadmap-bar:hover { box-shadow: inset 0 0 0 2px rgb(0 0 0 / .25); }
 .editor-toolbar-waiting { min-height: 38px; gap: 8px; padding-inline: 10px; color: var(--text-faint); font-size: 13px; }
 @media (max-width: 640px) { .editor-toolbar:not(.slow), .editor-toolbar-show { display: none; } }
 /* selection and table menus float above the sticky toolbar and page header */
-.floating-menu { z-index: 10; }
+/* laid out from the start as the editor leaves it: the first position is computed from this size */
+.floating-menu { z-index: 10; position: absolute; top: 0; left: 0; width: max-content; }
 .bubble { display: flex; align-items: center; gap: 2px; padding: 3px; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow); }
+/* no wider than the page's area, which would cut it off: more rows instead */
+.floating-menu > .bubble { flex-wrap: wrap; max-width: calc(100vw - 16px); }
+@media (min-width: 861px) { .floating-menu > .bubble { max-width: calc(100vw - var(--navigation-width, var(--sidebar-w)) - 16px); } }
 .bubble .icon-btn { width: 28px; height: 28px; }
 .bubble .sep { width: 1px; height: 18px; background: var(--border); margin: 0 2px; }
 .link-menu-url { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 6px; font-size: 13px; }
@@ -516,7 +520,7 @@ button.menu-item { width: 100%; border: 0; background: none; font: inherit; colo
 
 /* print / PDF: only the page itself */
 @media print {
-  .topbar, .sidebar, .sidebar-resize, .page-header, .side-panel, .labels, .bubble, .table-scrollbar, .page-preview, .page-preview-back, .preview-btn, .cell-edit, .file-menu-btn, .row-menu-btn { display: none !important; }
+  .topbar, .sidebar, .sidebar-resize, .page-header, .side-panel, .labels, .bubble, .image-toolbar, .table-scrollbar, .page-preview, .page-preview-back, .preview-btn, .cell-edit, .file-menu-btn, .row-menu-btn { display: none !important; }
   .shell { display: block; height: auto; }
   .main { overflow: visible; }
   .with-panel { display: block; }
@@ -606,7 +610,7 @@ button.menu-item { width: 100%; border: 0; background: none; font: inherit; colo
 .image-frame { position: relative; display: inline-block; max-width: 100%; line-height: 0; }
 .image-frame img { max-width: 100%; height: auto; border-radius: 6px; }
 .image-block.is-selected .image-frame img { outline: 2px solid var(--accent); outline-offset: 2px; }
-.image-toolbar { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 2px; padding: 3px; border-radius: 10px; background: var(--bg); border: 1px solid var(--border); box-shadow: var(--shadow); z-index: 3; line-height: normal; white-space: nowrap; }
+.image-toolbar { position: fixed; top: 0; left: 0; width: max-content; display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 3px; border-radius: 10px; background: var(--bg); border: 1px solid var(--border); box-shadow: var(--shadow); z-index: 3; line-height: normal; white-space: nowrap; }
 .image-resize { position: absolute; right: -6px; bottom: -6px; width: 14px; height: 14px; border-radius: 4px; background: var(--accent); border: 2px solid var(--bg); cursor: nwse-resize; z-index: 3; touch-action: none; }
 .image-size { position: absolute; inset-inline-start: 8px; bottom: 8px; padding: 1px 6px; border-radius: 6px; background: rgba(0,0,0,.6); color: #fff; font-size: 11px; line-height: 1.6; }
 .image-caption, .image-caption-input { display: block; margin: 6px auto 0; font-size: 13.5px; color: var(--text-soft); text-align: center; line-height: 1.4; }
