@@ -79,9 +79,13 @@ export function csvStyle(language: string) {
   return { decimal, separator: decimal === ',' || /-(CH|LI)\b/i.test(language) ? ';' : ',' }
 }
 
-/** The language for a CSV file: the browser's, or that of the wiki when only this one has a comma
- *  in numbers (an English browser on a German computer). */
-const csvLanguage = () => [navigator.language, locale().split('-')[0]].find((l) => csvStyle(l).decimal === ',') ?? navigator.language
+/** The language for a CSV file: the browser's, or that of the wiki when the browser is in English and
+ *  only the wiki's has a comma in numbers (an English browser on a German computer). Other languages
+ *  are taken as they are: Swiss German has a point, though German has a comma. */
+const csvLanguage = () => {
+  const wiki = locale().split('-')[0]
+  return /^en\b(?!-(CH|LI)\b)/i.test(navigator.language) && csvStyle(wiki).decimal === ',' ? wiki : navigator.language
+}
 
 /** The rows as a CSV file, with the titles first. */
 export function csvOf(rows: ReportRow[], title: string, columns: string[], language = csvLanguage()) {

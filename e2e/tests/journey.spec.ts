@@ -2847,6 +2847,16 @@ test('a properties report has totals below its columns, and its rows can be down
   await expect(report.locator('tbody .table-total').filter({ hasText: '18.3' })).toHaveCount(1)
   await expect(report.locator('tfoot')).toContainText('Sum 67.1')
   await ctx.close()
+
+  // numbers in the file are as spreadsheets of the reader's country write them
+  for (const [locale, line] of [['de-DE', 'Paid;3,1;2027-03-03'], ['de-CH', 'Paid;3.1;2027-03-03'], ['en-US', 'Paid,3.1,2027-03-03']]) {
+    const other = await browser.newContext({ storageState: ownerState, locale })
+    const theirs = await other.newPage()
+    await theirs.goto(`/pages/${parent}`)
+    const [file] = await Promise.all([theirs.waitForEvent('download', { timeout: 20_000 }), theirs.locator('[data-macro="detailssummary"]').getByRole('button', { name: 'CSV' }).click()])
+    expect(readFileSync(await file.path(), 'utf8')).toContain(line)
+    await other.close()
+  }
 })
 
 test('a multi-select property takes several labels, and a board shows the page in the column of each', async ({ browser }) => {
