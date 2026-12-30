@@ -513,7 +513,7 @@ button.menu-item { width: 100%; border: 0; background: none; font: inherit; colo
 
 /* print / PDF: only the page itself */
 @media print {
-  .topbar, .sidebar, .sidebar-resize, .page-header, .side-panel, .labels, .bubble, .table-scrollbar, .page-preview, .page-preview-back, .preview-btn, .cell-edit, .file-menu-btn { display: none !important; }
+  .topbar, .sidebar, .sidebar-resize, .page-header, .side-panel, .labels, .bubble, .table-scrollbar, .page-preview, .page-preview-back, .preview-btn, .cell-edit, .file-menu-btn, .row-menu-btn { display: none !important; }
   .shell { display: block; height: auto; }
   .main { overflow: visible; }
   .with-panel { display: block; }
@@ -1182,6 +1182,15 @@ th:is(:hover, :focus-within) > .head-menu-btn, .head-menu-btn[aria-expanded="tru
 .props-board-card .preview-btn { top: 7px; margin: 0; inset-inline-end: 32px; }
 :is(.cell-title, .props-board-card):hover .preview-btn, .preview-btn:focus-visible { opacity: 1; }
 .preview-btn:hover { color: var(--text); }
+/* what can be done with the page of a row: behind the preview button, and as that takes no room */
+.row-menu-btn { position: absolute; z-index: 1; margin-inline-start: 4px; display: inline-flex; padding: 4px; border: 0; border-radius: 5px; background: var(--bg-hover); color: var(--text-soft); cursor: pointer; opacity: 0; }
+.cell-title:hover .row-menu-btn, .row-menu-btn:is(:focus-visible, [aria-expanded="true"]) { opacity: 1; }
+.row-menu-btn:hover { color: var(--text); }
+@media (min-width: 801px) { :not(.page-preview *) > .preview-btn + .row-menu-btn { margin-inline-start: 29px; } }
+/* (hidden, it doesn't take the clicks on the next cell, which it can reach into) */
+@media (hover: hover) { .cell-title:not(:hover) > .row-menu-btn:not(:focus-visible, [aria-expanded="true"]) { pointer-events: none; } }
+@media (hover: none) { .row-menu-btn { opacity: 1; } }
+@media screen and (hover: none) and (min-width: 801px) { :not(.page-preview *) > .cell-title:has(> .preview-btn + .row-menu-btn) { padding-inline-end: 54px !important; } }
 /* a page is not opened beside a page beside another, and a small window has no room beside */
 .page-preview .preview-btn { display: none; }
 @media (hover: none) { .preview-btn { opacity: 1; } }

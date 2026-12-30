@@ -2979,6 +2979,120 @@ test('a properties report gets new rows and columns, a row also where another pa
   await reader.close()
 })
 
+test('a column of a properties report gets another name, and rows are duplicated and deleted in the table', async ({ browser }) => {
+  const ctx = await browser.newContext({ storageState: ownerState })
+  const page = await ctx.newPage()
+  const headers = { 'x-wikicraft': '1' }
+  const create = async (title: string, parentId?: string) => (await (await ctx.request.post('/api/pages', { headers, data: { spaceKey: 'PRODUCT', title, parentId, markdown: title } })).json()).id as string
+  const parent = await create('Tool shed')
+  for (const [title, state, cost] of [['Axe', 'Good', 20], ['Broom', 'Worn', 5], ['Drill', 'Gone', 90]]) {
+    const id = await create(title as string, parent)
+    await ctx.request.put(`/api/pages/${id}/properties`, { headers, data: { properties: [{ key: 'State', type: 'select', value: state }, { key: 'Cost', type: 'number', value: cost }] } })
+  }
+  const views = [
+    { name: 'Here', headings: 'State, Cost', where: 'State != Gone', sortBy: 'State', widths: '@title:200, state:150', totals: 'state:count' },
+    { name: 'Board', headings: 'Cost', group: 'State' },
+  ]
+  await ctx.request.put(`/api/pages/${parent}/content`, { headers, data: { content: { type: 'doc', content: [{ type: 'macro', attrs: { name: 'detailssummary', params: { parent: '@self', views: JSON.stringify(views) } } }] } } })
+  const saved = async () => JSON.parse((await (await ctx.request.get(`/api/pages/${parent}`)).json()).content.content[0].attrs.params.views)
+  const rows = async () => (await (await ctx.request.get(`/api/reports/properties?parent=${parent}&sort=title`)).json()).rows as { page: { title: string }; properties: Record<string, string> }[]
+  await page.goto(`/pages/${parent}`)
+  const report = page.locator('[data-macro="detailssummary"]')
+  const lines = report.locator('tr.table-row')
+  await expect(lines).toHaveCount(2, { timeout: 20_000 })
+
+  // on all pages, also the one that the filter leaves out, and in all views
+  const menu = (name: string) => report.getByRole('button', { name: `Column “${name}”` })
+  await menu('State').click({ force: true })
+  await page.getByRole('button', { name: 'Rename…' }).click()
+  const name = page.getByLabel('New name of “State”')
+  await expect(name).toBeFocused()
+  const form = page.getByRole('group', { name: 'Column “State”' })
+  await expect(form).toContainText('Pages that change: 3')
+  await name.fill('cost')
+  await expect(form).toContainText('The pages already have a property with that name.')
+  await name.fill('A = B')
+  await expect(form).toContainText('The name can’t have one of these')
+  await expect(form.getByRole('button', { name: 'Rename' })).toBeDisabled()
+  await name.fill('Shape, now')
+  await name.press('Enter')
+  await expect(page.getByText('Pages changed: 3')).toBeVisible()
+  await expect(report.getByRole('button', { name: 'Column “Shape, now”' })).toBeFocused()
+  await expect(report.locator('thead th[aria-label]').nth(1)).toHaveAttribute('aria-label', 'Shape, now')
+  await expect(lines).toHaveCount(2)
+  expect((await rows()).map((r) => r.properties['Shape, now'])).toEqual(['Good', 'Worn', 'Gone'])
+  await expect.poll(saved, { timeout: 20_000 }).toEqual([
+    { name: 'Here', headings: 'Shape%2C now, Cost', where: 'Shape, now != Gone', sortBy: 'Shape%2C now', widths: '@title:200, shape%2C now:150', totals: 'shape%2C now:count' },
+    { name: 'Board', headings: 'Cost', group: 'Shape, now' },
+  ])
+
+  // the page of a row, without editing this one
+  await page.getByRole('button', { name: 'Done editing' }).click()
+  await menu('Cost').click({ force: true })
+  await expect(page.getByRole('button', { name: 'Hide this column' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Rename…' })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  const more = report.getByRole('button', { name: 'More for “Axe”', exact: true })
+  // beside the preview button, not over it, and not in the way of the next cell while it is hidden
+  await page.mouse.move(0, 0)
+  await expect(more).toHaveCSS('pointer-events', 'none')
+  await more.locator('xpath=..').hover()
+  await expect(more).toHaveCSS('pointer-events', 'auto')
+  await more.click()
+  await page.keyboard.press('Escape')
+  await more.click({ force: true })
+  await page.getByRole('button', { name: 'Duplicate' }).click()
+  await expect(page.getByText('“Copy of Axe” was added.')).toBeVisible()
+  await expect(lines).toHaveCount(3)
+  expect((await rows()).find((r) => r.page.title === 'Copy of Axe')?.properties).toEqual({ 'Shape, now': 'Good', Cost: '20' })
+  page.once('dialog', (d) => void d.dismiss())
+  await more.click({ force: true })
+  await page.getByRole('button', { name: 'Move to trash' }).click()
+  await expect(more).toBeFocused()
+  await expect(lines).toHaveCount(3)
+  page.once('dialog', (d) => { expect(d.message()).toContain('Move “Axe”'); void d.accept() })
+  await more.click({ force: true })
+  await page.getByRole('button', { name: 'Move to trash' }).click()
+  await expect(lines).toHaveCount(2)
+  await expect(page.getByText('Moved to trash')).toBeVisible()
+  expect((await rows()).map((r) => r.page.title)).toEqual(['Broom', 'Copy of Axe', 'Drill'])
+  await ctx.close()
+  const owner2 = await browser.newContext({ storageState: ownerState })
+
+  // a view without chosen columns, on a page that includes the report
+  const plain = await owner2.newPage()
+  await owner2.request.put(`/api/pages/${parent}/content`, { headers, data: { content: { type: 'doc', content: [{ type: 'macro', attrs: { name: 'detailssummary', params: { parent: '@self' } } }] } } })
+  await plain.goto(`/pages/${parent}`)
+  await plain.getByRole('button', { name: 'Column “Cost”' }).click({ force: true })
+  await plain.getByRole('button', { name: 'Rename…' }).click()
+  await plain.getByLabel('New name of “Cost”').fill('Price')
+  await expect(plain.getByText('Pages that change: 3')).toBeVisible()
+  await plain.keyboard.press('Enter')
+  await expect(plain.getByRole('button', { name: 'Column “Price”' })).toBeFocused()
+  // the page that is open goes to the trash: its space is shown
+  const host = (await (await owner2.request.post('/api/pages', { headers, data: { spaceKey: 'PRODUCT', title: 'Garden hut', parentId: parent, markdown: 'Hut' } })).json()).id as string
+  await owner2.request.put(`/api/pages/${host}/properties`, { headers, data: { properties: [{ key: 'Price', type: 'number', value: 1 }] } })
+  await owner2.request.put(`/api/pages/${host}/content`, { headers, data: { content: { type: 'doc', content: [{ type: 'include', attrs: { pageId: parent, title: 'Tool shed', nopanel: true } }] } } })
+  await plain.goto(`/pages/${host}`)
+  plain.on('dialog', (d) => void d.accept())
+  await plain.getByRole('button', { name: 'More for “Drill”' }).click({ force: true })
+  await plain.getByRole('button', { name: 'Move to trash' }).click()
+  await expect(plain.getByRole('button', { name: 'More for “Drill”' })).toHaveCount(0)
+  await expect(plain.getByRole('button', { name: 'More for “Garden hut”' })).toHaveCount(1)
+  await plain.getByRole('button', { name: 'More for “Garden hut”' }).click({ force: true })
+  await plain.getByRole('button', { name: 'Move to trash' }).click()
+  await expect(plain.getByRole('heading', { name: 'Garden hut' })).toHaveCount(0)
+  await expect(plain).toHaveURL(/PRODUCT/)
+  await owner2.close()
+
+  // readers have no menu
+  const reader = await browser.newContext()
+  const other = await reader.newPage()
+  await other.goto(`/pages/${parent}`)
+  await expect(other.locator('.row-menu-btn')).toHaveCount(0)
+  await reader.close()
+})
+
 test('a multi-select property takes several labels, and a board shows the page in the column of each', async ({ browser }) => {
   const ctx = await browser.newContext({ storageState: ownerState })
   const headers = { 'x-wikicraft': '1' }

@@ -974,3 +974,84 @@ async fn property_options() {
     let (_, r) = app.get(&owner, "/spaces/COPY/properties/options?property=Status&also=Later").await;
     assert!(!r.to_string().contains("Later"), "only of values its pages have: {r}");
 }
+
+/// A property gets another name on the pages of a report that the caller may edit.
+#[tokio::test(flavor = "multi_thread")]
+async fn rename_property() {
+    let app = common::spawn().await;
+    let owner = app.setup().await;
+    let (_, me) = app.get(&owner, "/me").await;
+    let owner_id = me["user"]["id"].as_str().unwrap().to_string();
+    let (editor, editor_id) = app.user(&owner, "eda@acme.test", "member").await;
+    let (viewer, viewer_id) = app.user(&owner, "vic@acme.test", "member").await;
+    app.post(&owner, "/spaces", json!({"key": "PRJ", "name": "PRJ", "defaultRole": "none"})).await;
+    let grants = json!([{"subjectType": "user", "subjectId": owner_id, "role": "admin"}, {"subjectType": "user", "subjectId": editor_id, "role": "editor"},
+        {"subjectType": "user", "subjectId": viewer_id, "role": "viewer"}]);
+    let (st, r) = app.put(&owner, "/spaces/PRJ/permissions", json!({"defaultRole": "none", "grants": grants})).await;
+    assert!(st < 300, "{r}");
+    let mut ids = std::collections::HashMap::new();
+    for title in ["Apollo", "Borealis", "Locked", "Secret", "Elsewhere", "Old", "Plain"] {
+        let (_, page) = app.post(&owner, "/pages", json!({"spaceKey": "PRJ", "title": title})).await;
+        let id = page["id"].as_str().unwrap().to_string();
+        let mut props = vec![json!({"key": "Size", "type": "number", "value": 3})];
+        if title != "Plain" {
+            props.insert(0, json!({"key": "Status", "type": "select", "value": "Open"}));
+        }
+        let (st, r) = app.put(&owner, &format!("/pages/{id}/properties"), json!({"properties": props})).await;
+        assert_eq!(st, 200, "{r}");
+        ids.insert(title, id);
+    }
+    for (title, kind) in [("Locked", "edit"), ("Secret", "view")] {
+        let only = json!({"restrictions": [{"kind": kind, "subjectType": "user", "subjectId": owner_id}]});
+        assert!(app.put(&owner, &format!("/pages/{}/restrictions", ids[title]), only).await.0 < 300);
+    }
+    assert!(app.post(&owner, &format!("/pages/{}/archive", ids["Old"]), json!({})).await.0 < 300);
+    assert_eq!(app.put(&owner, "/spaces/PRJ/properties/options", json!({"property": "Status", "value": "Open", "color": "pink"})).await.0, 200);
+    let keys = |title: &str| {
+        let url = format!("/pages/{}/properties", ids[title]);
+        let (app, owner) = (&app, &owner);
+        async move {
+            let (_, r) = app.get(owner, &url).await;
+            r["properties"].as_array().unwrap().iter().map(|p| p["key"].as_str().unwrap().to_string()).collect::<Vec<_>>()
+        }
+    };
+    let path = "/reports/properties/rename";
+    let pages: Vec<&String> = ids.iter().filter(|(title, _)| **title != "Elsewhere").map(|(_, id)| id).collect();
+    let body = |property: &str, to: &str| json!({"pages": pages, "property": property, "to": to});
+
+    assert_eq!(app.post(&editor, path, body("Status", "  ")).await.0, 400);
+    assert_eq!(app.post(&editor, path, body("Status", &"x".repeat(101))).await.0, 400);
+    assert_eq!(app.post(&editor, path, body("Status", "size")).await.0, 409, "the pages have one of that name");
+    assert_eq!(keys("Apollo").await, ["Status", "Size"], "nothing was changed");
+    let (st, r) = app.post(&viewer, path, body("Status", "State")).await;
+    assert_eq!((st, &r["changed"]), (200, &json!(0)), "readers change nothing");
+
+    // not the locked and the archived page, which are counted, nor the secret one, which isn't
+    let (st, r) = app.post(&editor, path, body("status", " Our   state ")).await;
+    assert_eq!((st, r), (200, json!({"property": "Our state", "changed": 2, "kept": 2})));
+    assert_eq!(keys("Apollo").await, ["Our state", "Size"], "it stays in its place");
+    for title in ["Locked", "Secret", "Elsewhere", "Old"] {
+        assert_eq!(keys(title).await, ["Status", "Size"], "{title}");
+    }
+    assert_eq!(keys("Plain").await, ["Size"]);
+    let (_, r) = app.get(&owner, &format!("/pages/{}/properties", ids["Borealis"])).await;
+    assert_eq!((&r["properties"][0]["value"], &r["properties"][0]["colors"]), (&json!("Open"), &json!({"Open": "pink"})), "with its colours");
+    // only its case
+    let (_, r) = app.post(&editor, path, body("Our state", "Our State")).await;
+    assert_eq!(r["changed"], 2);
+    // back and forth: the colours are the last ones, not those from an earlier use of the name
+    let color = || async {
+        let (_, r) = app.get(&owner, &format!("/pages/{}/properties", ids["Borealis"])).await;
+        r["properties"][0]["colors"]["Open"].clone()
+    };
+    assert_eq!(color().await, "pink");
+    for (from, to, painted) in [("Our State", "İlerleme", "green"), ("İlerleme", "Our State", "blue"), ("Our State", "İlerleme", "red")] {
+        let before = color().await;
+        assert_eq!(app.post(&editor, path, body(from, to)).await.1["changed"], 2, "{to}");
+        assert_eq!(color().await, before, "{to}");
+        assert_eq!(app.put(&editor, "/spaces/PRJ/properties/options", json!({"property": to, "value": "Open", "color": painted})).await.0, 200);
+    }
+    // a name that other pages of the space have keeps its colours
+    assert_eq!(app.post(&editor, path, body("İlerleme", "Status")).await.1["changed"], 2);
+    assert_eq!(color().await, "pink");
+}

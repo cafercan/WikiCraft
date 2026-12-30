@@ -3,14 +3,14 @@
 
 import { useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, ChevronDown, Columns3, Eye, EyeOff, ListPlus, MoveHorizontal, Plus, RotateCcw, Save, Sigma } from 'lucide-react'
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, ChevronDown, Columns3, Eye, EyeOff, ListPlus, MoveHorizontal, Pencil, Plus, RotateCcw, Save, Sigma } from 'lucide-react'
 import { t as tr } from '../i18n'
 import type { PropertyType } from '../api'
 import { Popover } from '../components/Popover'
 import { PropIcon } from '../components/PageProperties'
 import { useFloatingMenu } from '../components/floatingMenu'
 import { PickRow, placed, useReorder } from './PickRow'
-import { AddColumn, ColumnForm, type NewColumn } from './ReportAdd'
+import { AddColumn, ColumnForm, type NewColumn, RenameForm, type RenamedColumn } from './ReportAdd'
 import { keepSelection } from './ReportPaging'
 import { totalName, totalsFor, type Total, type Totals } from './reportTotals'
 import { find, nameFromList, nameInList, namesParam, type ReportRow, same, setFor, typeOf, valuesOf } from './reportRows'
@@ -107,6 +107,34 @@ export function columnWidths(rows: ReportRow[], columns: string[], lists: Set<st
   }
 }
 
+/** Puts the focus on the menu of a column, whose head may still have to appear: the table loads again. */
+function focusHead(report: Element | null, name: string, tries = 40) {
+  // (the reader went on)
+  if (document.activeElement && document.activeElement !== document.body) return
+  const head = report?.querySelector<HTMLElement>(`thead th[aria-label="${CSS.escape(name)}"] .head-menu-btn`)
+  if (head) head.focus({ preventScroll: true })
+  else if (tries) setTimeout(() => focusHead(report, name, tries - 1), 100)
+}
+
+/** The parameters of a view after a property got another name; `known` are the columns there are. */
+export function withRenamed(view: Record<string, string>, from: string, to: string, known: string[]): Record<string, string> {
+  const named = (name: string) => (same(name, from) ? to : name)
+  const once = (names: string[]) => names.filter((n, i) => names.findIndex((x) => same(x, n)) === i)
+  const inList = (list: string) => namesParam(once(list.split(',').map((c) => c.trim()).filter(Boolean).map((c) => named(nameFromList(c.replace(/^["']|["']$/g, ''))))))
+  const pairs = (list: string) => list.split(',').map((c) => c.trim()).filter(Boolean).map((c) => {
+    const at = c.lastIndexOf(':')
+    return at > 0 && same(nameFromList(c.slice(0, at)), from) ? `${nameInList(to.toLowerCase())}${c.slice(at)}` : c
+  }).join(', ')
+  const next = { ...view }
+  if (view.headings) next.headings = inList(view.headings)
+  if (view.widths) next.widths = pairs(view.widths)
+  if (view.totals) next.totals = pairs(view.totals)
+  if (view.sortBy) next.sortBy = namesParam(parseSort(view.sortBy, view.reverseSort, known).map((s) => named(s.by ?? TITLE)))
+  if (view.group && same(view.group.trim(), from)) next.group = to
+  if (view.where) next.where = view.where.split(';').map((c) => c.replace(/^(\s*)(.*?)(\s*(?:!=|<=|>=|=|~|<|>))/, (all, space, key, op) => (same(key.replace(/\s+/g, ' '), from) ? `${space}${to}${op}` : all))).join(';')
+  return next
+}
+
 /** What can be done with the columns. */
 export interface ColumnActions {
   onSort: (sort: Sort[] | null) => void
@@ -122,6 +150,8 @@ export interface ColumnActions {
   onTotal: (col: string, total?: Total) => void
   /** for a property that becomes one more column */
   newColumn?: NewColumn
+  /** for a property that gets another name */
+  renamed?: RenamedColumn
   /** back to the columns of the view */
   onReset?: () => void
 }
@@ -202,6 +232,8 @@ function ColumnHead({ name, col, type, width, sort, viewSort, sizing, drag, firs
   const { button, menu, place, setPlace, open, style } = useFloatingMenu(230, 340)
   // the menu shows what can be worked out
   const [adding, setAdding] = useState(false)
+  const [renaming, setRenaming] = useState(false)
+  const report = useRef<Element | null>(null)
   const total = col === null ? undefined : setFor(actions.totals, col)
   const at = sort.findIndex((s) => sameColumn(s.by, col))
   const on = at >= 0 ? sort[at] : undefined
@@ -226,7 +258,7 @@ function ColumnHead({ name, col, type, width, sort, viewSort, sizing, drag, firs
         {on && (on.reverse ? <ArrowDown size={13} aria-hidden="true" /> : <ArrowUp size={13} aria-hidden="true" />)}
         {on && sort.length > 1 && <small>{at + 1}</small>}
       </button>
-      <button ref={button} className="head-menu-btn" title={tr('Column “{name}”', { name })} aria-label={tr('Column “{name}”', { name })} aria-expanded={open} onClick={(e) => { setAdding(false); setPlace(open ? null : e.currentTarget.getBoundingClientRect()) }}><ChevronDown size={14} aria-hidden="true" /></button>
+      <button ref={button} className="head-menu-btn" title={tr('Column “{name}”', { name })} aria-label={tr('Column “{name}”', { name })} aria-expanded={open} onClick={(e) => { setAdding(false); setRenaming(false); setPlace(open ? null : e.currentTarget.getBoundingClientRect()) }}><ChevronDown size={14} aria-hidden="true" /></button>
       <span
         className="head-resize"
         role="separator"
@@ -260,7 +292,7 @@ function ColumnHead({ name, col, type, width, sort, viewSort, sizing, drag, firs
       />
       {place && createPortal(
         <div ref={menu} className="menu head-menu" role="group" aria-label={tr('Column “{name}”', { name })} style={style} onClick={(e) => e.stopPropagation()}>
-          {adding && col !== null ? <>
+          {renaming && col !== null && actions.renamed ? <RenameForm name={col} column={actions.renamed} onDone={(to) => { setPlace(null); setTimeout(() => focusHead(report.current, to)) }} /> : adding && col !== null ? <>
             {[undefined, ...totalsFor(actions.totalType(col))].map((t) => <span key={t ?? ''}>{item(t === total ? <Check size={15} aria-hidden="true" /> : <i className="no-icon" />, t ? totalName(t, actions.totalType(col)) : tr('Nothing'), () => actions.onTotal(col, t), false, t === total)}</span>)}
           </> : <>
           {item(<ArrowUp size={15} aria-hidden="true" />, tr('Sort ascending'), () => actions.onSort([{ by: col, reverse: false }]))}
@@ -270,6 +302,7 @@ function ColumnHead({ name, col, type, width, sort, viewSort, sizing, drag, firs
           <div className="menu-sep" />
           {onMove && item(<ArrowLeft size={15} aria-hidden="true" />, tr('Move to the left'), () => onMove(rtl ? 1 : -1), rtl ? last : first)}
           {onMove && item(<ArrowRight size={15} aria-hidden="true" />, tr('Move to the right'), () => onMove(rtl ? -1 : 1), rtl ? first : last)}
+          {col !== null && actions.renamed?.can(col) && <button className="menu-item" onClick={() => { report.current = button.current?.closest('[data-macro]') ?? null; setRenaming(true) }}><Pencil size={15} aria-hidden="true" /> {tr('Rename…')}</button>}
           {onHide && item(<EyeOff size={15} aria-hidden="true" />, tr('Hide this column'), onHide)}
           {onAutoWidths && item(<MoveHorizontal size={15} aria-hidden="true" />, tr('Automatic widths'), onAutoWidths)}
           {col !== null && <button className="menu-item" onClick={() => { setAdding(true); requestAnimationFrame(() => menu.current?.querySelector('button')?.focus()) }}><Sigma size={15} aria-hidden="true" /> {tr('Calculate…')}</button>}
