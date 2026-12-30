@@ -824,9 +824,10 @@ impl Renderer<'_> {
         let cols = snap.header.len().max(1);
         let width = (ctx.width - ctx.indent).max(1440) as usize;
         let w = width / cols;
-        let cell = |text: &str, link: Option<&String>, header: bool| {
+        // (a fill: a row in bold, the head or the totals)
+        let cell = |text: &str, link: Option<&String>, fill: Option<&str>| {
             let mut run = Run::new().add_text(text).size(20);
-            if header {
+            if fill.is_some() {
                 run = run.bold();
             }
             let p = Paragraph::new().line_spacing(spacing(0, 0));
@@ -835,15 +836,19 @@ impl Renderer<'_> {
                 None => p.add_run(run),
             };
             let c = TableCell::new().add_paragraph(p).width(w, WidthType::Dxa);
-            if header { c.shading(Shading::new().fill("F1F5F9")) } else { c }
+            if let Some(fill) = fill { c.shading(Shading::new().fill(fill)) } else { c }
         };
-        let mut rows = vec![TableRow::new(snap.header.iter().map(|h| cell(h, None, true)).collect())];
+        let mut rows = vec![TableRow::new(snap.header.iter().map(|h| cell(h, None, Some("F1F5F9"))).collect())];
         for r in &snap.rows {
-            let mut cells: Vec<TableCell> = r.iter().take(cols).map(|(t, l)| cell(t, l.as_ref(), false)).collect();
+            let mut cells: Vec<TableCell> = r.iter().take(cols).map(|(t, l)| cell(t, l.as_ref(), None)).collect();
             while cells.len() < cols {
-                cells.push(cell("", None, false));
+                cells.push(cell("", None, None));
             }
             rows.push(TableRow::new(cells));
+        }
+        if !snap.totals.is_empty() {
+            let below = |i| cell(snap.totals.get(i).map_or("", String::as_str), None, Some("F8FAFC"));
+            rows.push(TableRow::new((0..cols).map(below).collect()));
         }
         let border = |pos| TableBorder::new(pos).border_type(BorderType::Single).size(4).color("CBD5E1");
         let t = Table::new(rows)

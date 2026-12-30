@@ -22,6 +22,7 @@ pub mod pages;
 pub mod passkeys;
 pub mod people;
 pub mod properties;
+pub mod report_totals;
 pub mod reports;
 pub mod retrieve;
 pub mod search;
