@@ -404,6 +404,53 @@ async fn search_filters_and_comments() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn search_names_the_file_with_the_words() {
+    let app = common::spawn().await;
+    let owner = app.setup().await;
+    let (other, _) = app.user(&owner, "nofile@acme.test", "member").await;
+    app.post(&owner, "/spaces", json!({"key": "FIL", "name": "Files", "defaultRole": "viewer"})).await;
+    let (_, p) = app.post(&owner, "/pages", json!({"spaceKey": "FIL", "title": "Warehouse", "markdown": "The marmot stock"})).await;
+    let page = p["id"].as_str().unwrap().to_string();
+    for (name, text) in [("list.txt", "Inventory: <b>quokka</b> deployments"), ("other.txt", "nothing here"), ("wombat.txt", "marmot")] {
+        let form = reqwest::multipart::Form::new().part("file", reqwest::multipart::Part::bytes(text.as_bytes().to_vec()).file_name(name));
+        assert_eq!(owner.post(app.url(&format!("/pages/{page}/attachments"))).multipart(form).send().await.unwrap().status(), 201);
+    }
+    let search = |q: &'static str| {
+        let (app, owner) = (&app, &owner);
+        async move { app.get(owner, &format!("/search?q={q}")).await.1 }
+    };
+    // (none while the page isn't found yet)
+    let names = |h: &Value| h[0]["files"].as_array().into_iter().flatten().map(|f| f["filename"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    // only in the file; its text is escaped
+    let h = app
+        .eventually(|| async {
+            let h = search("quokka").await;
+            (h.as_array().unwrap().len() == 1).then_some(h)
+        })
+        .await;
+    assert_eq!((names(&h), h[0]["inPage"].as_bool()), (vec!["list.txt".to_string()], Some(false)), "{h}");
+    assert_eq!(h[0]["files"][0]["snippet"], "Inventory: &lt;b&gt;<b>quokka</b>&lt;/b&gt; deployments");
+    // another form of the word, and the start of one
+    assert_eq!(names(&search("deployment").await), ["list.txt"]);
+    assert_eq!(names(&search("quok").await), ["list.txt"]);
+    // one word on the page, the other in a file
+    let h = search("stock%20quokka").await;
+    assert_eq!((names(&h), h[0]["inPage"].as_bool()), (vec!["list.txt".to_string()], Some(true)), "{h}");
+    // by the file's name, which has no text around it
+    app.eventually(|| async { (names(&search("wombat").await) == ["wombat.txt"]).then_some(()) }).await;
+    assert_eq!(search("wombat").await[0]["files"][0]["snippet"], "");
+    // the page's own words
+    let h = search("warehouse").await;
+    assert_eq!((names(&h).len(), h[0]["inPage"].as_bool()), (0, Some(true)), "{h}");
+    // a page that may not be seen doesn't tell about its files
+    assert_eq!(app.get(&other, "/search?q=quokka").await.1.as_array().unwrap().len(), 1);
+    let (_, me) = app.get(&owner, "/me").await;
+    let only_me = json!({"restrictions": [{"kind": "view", "subjectType": "user", "subjectId": me["user"]["id"]}]});
+    app.put(&owner, &format!("/pages/{page}/restrictions"), only_me).await;
+    assert_eq!(app.get(&other, "/search?q=quokka").await.1, json!([]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn search_finds_dotted_capital_i() {
     let app = common::spawn().await;
     let owner = app.setup().await;

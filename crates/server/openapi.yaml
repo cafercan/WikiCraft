@@ -373,6 +373,20 @@ components:
         spaceName: *id001
         score:
           type: number
+        inPage:
+          type: boolean
+          description: 'false: the words are only in attached files (or labels, comments), not in the title or text'
+        files:
+          type: array
+          description: attached files the words were found in (at most 3)
+          items:
+            type: object
+            properties:
+              id: *id002
+              filename: *id001
+              snippet:
+                type: string
+                description: HTML with <b> highlights; empty when only the name matches
     Job:
       type: object
       properties:

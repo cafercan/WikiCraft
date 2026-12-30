@@ -60,11 +60,13 @@ async fn postgres_search_backend() {
     let home = sp["homePageId"].as_str().unwrap().to_string();
     let form = reqwest::multipart::Form::new().part("file", reqwest::multipart::Part::bytes(b"quokka inventory list".to_vec()).file_name("notes.txt"));
     owner.post(app.url(&format!("/pages/{home}/attachments"))).multipart(form).send().await.unwrap();
-    app.eventually(|| async {
-        let (_, h) = app.get(&owner, "/search?q=quokka").await;
-        (h.as_array().unwrap().len() == 1).then_some(())
-    })
-    .await;
+    let h = app
+        .eventually(|| async {
+            let (_, h) = app.get(&owner, "/search?q=quokka").await;
+            (h.as_array().unwrap().len() == 1).then_some(h)
+        })
+        .await;
+    assert_eq!((&h[0]["files"][0]["filename"], &h[0]["files"][0]["snippet"]), (&json!("notes.txt"), &json!("<b>quokka</b> inventory list")), "{h}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

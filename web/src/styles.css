@@ -468,6 +468,10 @@ button.menu-item { width: 100%; border: 0; background: none; font: inherit; colo
 .result:hover, .result.selected { background: var(--bg-hover); text-decoration: none; }
 .result .r-title { font-weight: 600; }
 .result .r-snippet { font-size: 13px; color: var(--text-soft); margin-top: 2px; }
+.result.result-file { margin-inline-start: 18px; padding-block: 4px; }
+.palette-file { margin: 4px 0 0 18px; }
+.found-in-file { display: flex; align-items: center; gap: 6px; color: var(--text-soft); overflow-wrap: anywhere; }
+.found-in-file svg { flex: none; }
 .result .r-snippet b { background: #fef08a; color: #1d1d22; font-weight: 600; border-radius: 2px; }
 
 /* comments */

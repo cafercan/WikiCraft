@@ -9,7 +9,7 @@
 //! 9), and the last word also as a prefix (search as you type). The index rebuilds itself in the
 //! background when its layout ([`INDEX_FORMAT`]) or language changes.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -349,6 +349,11 @@ impl SearchIndex {
         }
     }
 
+    /// Finds the words of `q` in texts, in the index's language.
+    pub fn word_finder(&self, q: &str) -> WordFinder {
+        WordFinder::new(q, self.language().as_deref().unwrap_or("none"))
+    }
+
     pub fn rebuilding(&self) -> bool {
         self.inner.rebuilding.load(Ordering::SeqCst)
     }
@@ -511,6 +516,134 @@ impl SearchIndex {
             Backend::Postgres => postgres_search(&self.inner.db, q, spaces, limit).await,
         }
     }
+}
+
+/// Finds the words of a query in a text, the way the index does: as written, by their stem, and the
+/// last one also as the start of a word. Tells which of a page's files a hit comes from. Words with
+/// typos aren't matched.
+pub struct WordFinder {
+    /// each word and its stem
+    query: Vec<(String, String)>,
+    prefix: bool,
+    words: TextAnalyzer,
+    stems: TextAnalyzer,
+    /// which of the query's words a word of a text is, if any
+    known: HashMap<String, Option<usize>>,
+}
+
+/// How many words a [`WordFinder`] remembers.
+const KNOWN_WORDS: usize = 200_000;
+
+/// Where a [`WordFinder`] found a word: its number in the query and its bytes in the text.
+pub struct FoundWord {
+    pub word: usize,
+    from: usize,
+    to: usize,
+}
+
+impl WordFinder {
+    fn new(q: &str, language: &str) -> Self {
+        let (mut words, mut stems) = (words_analyzer(), stems_analyzer(language));
+        let plain = wanted_words(q);
+        let mut query = Vec::new();
+        for (word, stem, ..) in tokens_with_stems(&mut words, &mut stems, &plain).into_iter().take(16) {
+            if !query.contains(&(word.clone(), stem.clone())) {
+                query.push((word, stem));
+            }
+        }
+        let prefix = query.last().is_some_and(|(w, _)| w.chars().count() >= 3 && !w.chars().any(is_cjk));
+        WordFinder { query, prefix, words, stems, known: HashMap::new() }
+    }
+
+    /// How many different words the query has.
+    pub fn len(&self) -> usize {
+        self.query.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.query.is_empty()
+    }
+
+    /// The files of a page can have a lot of text, but not that many different words: each is only
+    /// analyzed once.
+    pub fn find(&mut self, text: &str) -> Vec<FoundWord> {
+        let mut out = Vec::new();
+        word_spans(text, |from, to| {
+            let written = &text[from..to];
+            let word = match self.known.get(written) {
+                Some(known) => *known,
+                None => {
+                    let word = self.word_of(written);
+                    if self.known.len() < KNOWN_WORDS {
+                        self.known.insert(written.to_string(), word);
+                    }
+                    word
+                }
+            };
+            if let Some(word) = word {
+                out.push(FoundWord { word, from, to });
+            }
+        });
+        out
+    }
+
+    /// Which of the query's words is this one?
+    fn word_of(&mut self, written: &str) -> Option<usize> {
+        let last = self.query.len().wrapping_sub(1);
+        let (word, stem, ..) = tokens_with_stems(&mut self.words, &mut self.stems, written).into_iter().next()?;
+        self.query.iter().enumerate().position(|(i, (w, s))| *w == word || *s == stem || (self.prefix && i == last && word.starts_with(w.as_str())))
+    }
+}
+
+/// The text around the first found word as HTML: escaped, with the found words in `<b>`.
+pub fn excerpt(text: &str, found: &[FoundWord]) -> String {
+    let Some(first) = found.first() else { return String::new() };
+    let start = text[..first.from].char_indices().rev().take(60).last().map_or(first.from, |(i, _)| i);
+    let end = text[first.to..].char_indices().nth(160).map_or(text.len(), |(i, _)| first.to + i);
+    let mut html = String::new();
+    let mut at = start;
+    for f in found.iter().filter(|f| f.to <= end) {
+        // pairs of Chinese, Japanese or Korean characters overlap
+        let from = f.from.max(at);
+        if from >= f.to {
+            continue;
+        }
+        html.push_str(&wikicraft_doc_model::html::escape(&text[at..from]));
+        html.push_str(&format!("<b>{}</b>", wikicraft_doc_model::html::escape(&text[from..f.to])));
+        at = f.to;
+    }
+    html.push_str(&wikicraft_doc_model::html::escape(&text[at..end]));
+    html
+}
+
+/// A text's words, their stems and where they are.
+fn tokens_with_stems(words: &mut TextAnalyzer, stems: &mut TextAnalyzer, text: &str) -> Vec<(String, String, usize, usize)> {
+    let mut out = Vec::new();
+    // both cut the text into the same words
+    let (mut w, mut s) = (words.token_stream(text), stems.token_stream(text));
+    while let (Some(word), Some(stem)) = (w.next(), s.next()) {
+        out.push((word.text.clone(), stem.text.clone(), word.offset_from, word.offset_to));
+    }
+    out
+}
+
+/// A query without its operators and the words and phrases it leaves out (`-draft`, `-"old plan"`).
+fn wanted_words(q: &str) -> String {
+    if !has_syntax(q) {
+        return q.to_string();
+    }
+    let mut out: Vec<&str> = Vec::new();
+    let mut excluded_phrase = false;
+    for w in q.split_whitespace() {
+        if excluded_phrase {
+            excluded_phrase = !w.ends_with('"');
+        } else if let Some(rest) = w.strip_prefix('-').filter(|r| !r.is_empty()) {
+            excluded_phrase = rest.starts_with('"') && !(rest.len() > 1 && rest.ends_with('"'));
+        } else if w != "OR" && w != "AND" {
+            out.push(w);
+        }
+    }
+    out.join(" ")
 }
 
 /// Words of the query reduced to letters/digits (safe to splice into `to_tsquery`).
@@ -733,10 +866,15 @@ impl TokenStream for WordTokens {
 
 fn words(text: &str) -> Vec<Token> {
     let mut out: Vec<Token> = Vec::new();
-    let mut push = |text: &str, from: usize, to: usize| {
+    word_spans(text, |from, to| {
         let position = out.len();
         out.push(Token { offset_from: from, offset_to: to, position, text: plain_capital_i(&text[from..to]), position_length: 1 });
-    };
+    });
+    out
+}
+
+/// Where the words of a text are.
+fn word_spans(text: &str, mut push: impl FnMut(usize, usize)) {
     let mut chars = text.char_indices().peekable();
     while let Some((start, c)) = chars.next() {
         if is_cjk(c) {
@@ -749,10 +887,10 @@ fn words(text: &str) -> Vec<Token> {
                 chars.next();
             }
             if run.len() == 1 {
-                push(text, start, start + c.len_utf8());
+                push(start, start + c.len_utf8());
             }
             for pair in run.windows(2) {
-                push(text, pair[0].0, pair[1].0 + pair[1].1.len_utf8());
+                push(pair[0].0, pair[1].0 + pair[1].1.len_utf8());
             }
         } else if c.is_alphanumeric() {
             let mut end = start + c.len_utf8();
@@ -763,10 +901,9 @@ fn words(text: &str) -> Vec<Token> {
                 end = i + d.len_utf8();
                 chars.next();
             }
-            push(text, start, end);
+            push(start, end);
         }
     }
-    out
 }
 
 #[cfg(test)]
@@ -819,6 +956,44 @@ mod tests {
         assert_eq!(search_language("German"), "de");
         assert_eq!(search_language("tr-TR"), "tr");
         assert_eq!(search_language("ja"), "none");
+    }
+
+    #[test]
+    fn words_are_found_in_a_text() {
+        let mut f = WordFinder::new("deployment caf", "en");
+        let text = "Before <all> deployments: the Café";
+        let found = f.find(text);
+        assert_eq!(found.iter().map(|x| x.word).collect::<Vec<_>>(), [0, 1]);
+        assert_eq!(excerpt(text, &found), "Before &lt;all&gt; <b>deployments</b>: the <b>Café</b>");
+        // only the last word is completed
+        assert!(WordFinder::new("depl now", "none").find("deployments").is_empty());
+        assert!(WordFinder::new("日本語", "none").find("日本語の文書").len() == 2);
+        let long = format!("{} needle {}", "ä".repeat(300), "ö".repeat(300));
+        let found = WordFinder::new("needle", "none").find(&long);
+        assert!(excerpt(&long, &found).contains("<b>needle</b>") && excerpt(&long, &found).chars().count() < 260);
+        assert_eq!(wanted_words("\"release notes\" OR plan -draft -\"old plan\" 2026"), "\"release notes\" plan 2026");
+        assert!(WordFinder::new("  ", "en").is_empty());
+    }
+
+    #[test]
+    fn words_are_found_as_the_index_has_them() {
+        let text = format!("Häuser HAUS hausen Cafe\u{301} İstanbul istanbul 日本語の文書 iPhone15日本 字 {} v2.0 ﬁne 😀 ẞ العربية, Häuser", "x".repeat(60));
+        for language in ["none", "de", "en", "ar"] {
+            for q in ["haus", "cafe 日本", "istanb", "字 iphone", "ẞ fine", "العربية", "v2 häu", &"x".repeat(60)] {
+                let mut f = WordFinder::new(q, language);
+                let whole: Vec<_> = tokens_with_stems(&mut words_analyzer(), &mut stems_analyzer(language), &text)
+                    .into_iter()
+                    .filter_map(|(word, stem, from, to)| {
+                        let last = f.len().wrapping_sub(1);
+                        let is = |(i, (w, s)): (usize, &(String, String))| *w == word || *s == stem || (f.prefix && i == last && word.starts_with(w.as_str()));
+                        f.query.iter().enumerate().position(is).map(|word| (word, from, to))
+                    })
+                    .collect();
+                for _ in 0..2 {
+                    assert_eq!(f.find(&text).iter().map(|x| (x.word, x.from, x.to)).collect::<Vec<_>>(), whole, "{language} {q}");
+                }
+            }
+        }
     }
 
     #[test]

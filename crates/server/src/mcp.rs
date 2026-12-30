@@ -196,7 +196,9 @@ impl WikiMcp {
         }
     }
 
-    #[tool(description = "Full-text search across wiki pages. Returns page ids, titles, spaces and matching snippets.")]
+    #[tool(
+        description = "Full-text search across wiki pages. Returns page ids, titles, spaces, matching snippets and the attached files the words were found in."
+    )]
     async fn search(&self, Extension(parts): Extension<axum::http::request::Parts>, Parameters(a): Parameters<SearchArgs>) -> ToolResult {
         let user = match self.user(&parts).await {
             Ok(u) => u,
@@ -218,7 +220,7 @@ impl WikiMcp {
                     .as_array()
                     .into_iter()
                     .flatten()
-                    .map(|h| json!({"pageId": h["pageId"], "title": h["title"], "space": h["spaceKey"], "snippet": strip_tags(h["snippet"].as_str().unwrap_or("")), "url": self.url(h["pageId"].as_str().unwrap_or(""))}))
+                    .map(|h| json!({"pageId": h["pageId"], "title": h["title"], "space": h["spaceKey"], "snippet": strip_tags(h["snippet"].as_str().unwrap_or("")), "foundInFiles": h["files"].as_array().into_iter().flatten().map(|f| &f["filename"]).collect::<Vec<_>>(), "url": self.url(h["pageId"].as_str().unwrap_or(""))}))
                     .collect();
                 ok_json(json!(list))
             }

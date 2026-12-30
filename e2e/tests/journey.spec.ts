@@ -1599,6 +1599,25 @@ test('comments and search', async ({ browser }) => {
   await ctx.close()
 })
 
+test('search names the attached file with the words', async ({ browser }) => {
+  const ctx = await browser.newContext({ storageState: ownerState })
+  const page = await ctx.newPage()
+  const headers = { 'x-wikicraft': '1' }
+  const r = await ctx.request.post('/api/pages', { headers, data: { spaceKey: 'PRODUCT', title: 'Contracts', markdown: 'All of them' } })
+  const id = (await r.json()).id as string
+  await ctx.request.post(`/api/pages/${id}/attachments`, { headers, multipart: { file: { name: 'terms.txt', mimeType: 'text/plain', buffer: Buffer.from('payable in doubloons only') } } })
+  await expect.poll(async () => (await (await ctx.request.get('/api/search?q=doubloons')).json()).length, { timeout: 20_000 }).toBe(1)
+  await page.goto('/')
+  await expect(page.locator('.sidebar')).toBeVisible()
+  await page.keyboard.press('Control+k')
+  await page.getByPlaceholder(/Search pages/).fill('doubloons')
+  await expect(page.locator('.palette')).toContainText('Found in the file terms.txt')
+  await expect(page.locator('.palette .r-snippet')).toHaveText('payable in doubloons only')
+  await page.goto('/search?q=doubloons')
+  await expect(page.getByRole('link', { name: /Found in the file terms\.txt/ })).toHaveAttribute('href', /\/api\/attachments\/.+\/content/)
+  await ctx.close()
+})
+
 test('a commenter anchors a thread without editing the page', async ({ browser }) => {
   const ownerContext = await browser.newContext({ storageState: ownerState, baseURL: test.info().project.use.baseURL })
   const commenterAccount = { name: 'Casey Commenter', email: 'casey@e2e.test', password: 'comment-test-123' }

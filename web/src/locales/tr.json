@@ -898,6 +898,7 @@
  "Forgot password?": "Şifrenizi mi unuttunuz?",
  "Format:": "Biçim:",
  "Formatting": "Biçimlendirme",
+ "Found in the file {filename}": "{filename} dosyasında bulundu",
  "From": "Başlangıç",
  "from pages you can access. Check the sources before relying on it.": "· erişebildiğiniz sayfalardan. Güvenmeden önce kaynakları kontrol edin.",
  "full backup": "tam yedek",
