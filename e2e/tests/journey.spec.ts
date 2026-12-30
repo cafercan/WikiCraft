@@ -2367,16 +2367,16 @@ test('a long properties report has pages, says how many rows there are and is so
 
   // sorted by a head: all rows, not only those on the page, and from the first page on
   const weight = report.getByRole('columnheader', { name: 'Weight' })
-  await weight.getByRole('button').click()
+  await weight.locator('.sort-head').click()
   await expect(weight).toHaveAttribute('aria-sort', 'ascending')
   await expect(rows.first()).toContainText('Part 60')
-  await weight.getByRole('button').click()
+  await weight.locator('.sort-head').click()
   await expect(weight).toHaveAttribute('aria-sort', 'descending')
   await expect(rows.first()).toContainText('Part 01')
-  await weight.getByRole('button').click()
+  await weight.locator('.sort-head').click()
   await expect(weight).not.toHaveAttribute('aria-sort', /./)
   await expect(report.getByRole('columnheader', { name: 'Title' })).toHaveAttribute('aria-sort', 'ascending')
-  await report.getByRole('columnheader', { name: 'Title' }).getByRole('button').click()
+  await report.getByRole('columnheader', { name: 'Title' }).locator('.sort-head').click()
   await expect(rows.first()).toContainText('Part 60')
 
   // the head stays in view below the page header
@@ -2614,6 +2614,141 @@ test('a reader searches and filters a properties report, and an editor saves the
   await filters.getByRole('button', { name: 'Save for everyone' }).click()
   await expect(filters.getByRole('button', { name: 'Clear' })).toHaveCount(0)
   await expect.poll(async () => JSON.stringify((await (await ctx.request.get(`/api/pages/${parent}`)).json()).content), { timeout: 20_000 }).toContain('Helpers = Ann')
+  await ctx.close()
+})
+
+test('the columns of a properties report are sorted, moved, hidden and made wider, by a reader or for everyone', async ({ browser }) => {
+  const ctx = await browser.newContext({ storageState: ownerState })
+  const headers = { 'x-wikicraft': '1' }
+  const create = async (title: string, parentId?: string) => {
+    const r = await ctx.request.post('/api/pages', { headers, data: { spaceKey: 'PRODUCT', title, parentId, markdown: title } })
+    expect(r.status()).toBe(201)
+    return (await r.json()).id as string
+  }
+  const parent = await create('Tools to arrange')
+  for (let i = 1; i <= 12; i++) {
+    const id = await create(`Tool ${String(i).padStart(2, '0')}`, parent)
+    const properties = [{ key: 'Kind', type: 'select', value: i % 2 ? 'Saw' : 'Drill' }, { key: 'Price', type: 'number', value: 100 - i }, { key: 'Shelf', type: 'text', value: `A${i}` }]
+    expect((await ctx.request.put(`/api/pages/${id}/properties`, { headers, data: { properties } })).ok()).toBe(true)
+  }
+  await ctx.request.put(`/api/pages/${parent}/content`, { headers, data: { content: { type: 'doc', content: [{ type: 'macro', attrs: { name: 'detailssummary', params: { parent: '@self', headings: 'Kind, Price, Shelf' } } }] } } })
+  const saved = async () => JSON.stringify((await (await ctx.request.get(`/api/pages/${parent}`)).json()).content)
+
+  const page = await ctx.newPage()
+  await page.goto(`/pages/${parent}`)
+  const report = page.locator('[data-macro="detailssummary"]')
+  const rows = report.locator('tr.table-row')
+  const heads = report.getByRole('columnheader')
+  const names = () => heads.locator('.sort-head').evaluateAll((all) => all.map((h) => h.getAttribute('aria-label')))
+  const head = (name: string) => heads.filter({ has: page.getByRole('button', { name, exact: true }) })
+  const menu = async (name: string, item: string) => {
+    await head(name).hover()
+    await head(name).getByRole('button', { name: `Column “${name}”` }).click()
+    await page.getByRole('group', { name: `Column “${name}”` }).getByRole('button', { name: item }).click()
+  }
+  const drag = async (name: string, by: number) => {
+    const box = (await head(name).getByRole('separator').boundingBox())!
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(box.x + box.width / 2 + by, box.y + box.height / 2, { steps: 4 })
+    await page.mouse.up()
+  }
+  const width = async (name: string) => Math.round((await head(name).boundingBox())!.width)
+  await expect(rows).toHaveCount(12, { timeout: 20_000 })
+  await page.getByRole('button', { name: 'Done editing' }).click()
+
+  // the arrow keys pass what the first column can't do
+  await head('Kind').getByRole('button', { name: 'Column “Kind”' }).focus()
+  await page.keyboard.press('Enter')
+  for (let i = 0; i < 2; i++) await page.keyboard.press('ArrowDown')
+  await expect(page.getByRole('button', { name: 'Move to the right' })).toBeFocused()
+  await page.keyboard.press('Escape')
+
+  // by several columns
+  await head('Kind').getByRole('button', { name: 'Kind', exact: true }).click()
+  await expect(rows.first()).toContainText('Tool 02')
+  await head('Price').getByRole('button', { name: 'Price', exact: true }).click({ modifiers: ['Shift'] })
+  await expect(rows.first()).toContainText('Tool 12')
+  await expect(head('Kind')).toHaveAttribute('aria-sort', 'ascending')
+  await expect(head('Price')).toHaveAttribute('aria-sort', 'ascending')
+  await expect(rows.nth(6)).toContainText('Tool 11')
+  await menu('Price', 'Sort descending')
+  await expect(rows.first()).toContainText('Tool 01')
+  await expect(head('Kind')).not.toHaveAttribute('aria-sort', /./)
+
+  // a reader's columns are their own, and remembered
+  await menu('Shelf', 'Move to the left')
+  expect(await names()).toEqual(['Title', 'Kind', 'Shelf', 'Price'])
+  await menu('Kind', 'Hide this column')
+  expect(await names()).toEqual(['Title', 'Shelf', 'Price'])
+  const before = { title: await width('Title'), shelf: await width('Shelf') }
+  await drag('Title', 60)
+  expect(Math.abs((await width('Title')) - before.title - 60)).toBeLessThanOrEqual(2)
+  expect(Math.abs((await width('Shelf')) - before.shelf)).toBeLessThanOrEqual(2)
+  // the last column makes room for it
+  expect(await report.locator('.macro-table-wrap').evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0)
+  const now = await width('Title')
+  await page.reload()
+  await expect(rows).toHaveCount(12, { timeout: 20_000 })
+  await page.getByRole('button', { name: 'Done editing' }).click()
+  await expect.poll(names).toEqual(['Title', 'Shelf', 'Price'])
+  expect(Math.abs((await width('Title')) - now)).toBeLessThanOrEqual(2)
+  expect(await saved()).not.toContain('widths')
+  await report.getByRole('button', { name: 'Columns', exact: true }).click()
+  await report.getByRole('button', { name: 'Show “Kind”' }).click()
+  await expect.poll(names).toEqual(['Title', 'Shelf', 'Price', 'Kind'])
+  await report.getByRole('button', { name: 'Show “Kind”' }).click()
+  await report.getByRole('button', { name: 'Show all' }).click()
+  await expect.poll(names).toEqual(['Title', 'Shelf', 'Price', 'Kind'])
+  await report.getByRole('button', { name: 'Columns as in the view' }).click()
+  await expect.poll(names).toEqual(['Title', 'Kind', 'Price', 'Shelf'])
+  await page.keyboard.press('Escape')
+
+  // while the page is edited, it is for everyone
+  await page.getByRole('button', { name: 'Edit', exact: true }).first().click()
+  await head('Shelf').locator('.sort-head').dragTo(head('Kind'))
+  await expect.poll(names).toEqual(['Title', 'Shelf', 'Kind', 'Price'])
+  await head('Shelf').getByRole('separator').focus()
+  const shelf = await width('Shelf')
+  await page.keyboard.press('ArrowRight')
+  await expect.poll(() => width('Shelf')).toBe(shelf + 16)
+  await head('Kind').getByRole('button', { name: 'Kind', exact: true }).click()
+  await head('Kind').getByRole('button', { name: 'Kind', exact: true }).click()
+  await head('Price').getByRole('button', { name: 'Price', exact: true }).click({ modifiers: ['Shift'] })
+  await menu('Price', 'Save this order for everyone')
+  await expect(rows.first()).toContainText('Tool 11')
+  await expect(head('Price')).toHaveAttribute('aria-sort', 'ascending')
+  await expect(page.locator('.ProseMirror-selectednode')).toHaveCount(0)
+  await expect.poll(saved, { timeout: 20_000 }).toContain('"sortBy":"Kind, Price"')
+  expect(await saved()).toContain('"reverseSort":"true, false"')
+  expect(await saved()).toContain('"headings":"Shelf, Kind, Price"')
+  expect(await saved()).toMatch(/"widths":"[^"]*shelf:\d+/)
+  await report.getByRole('button', { name: 'Columns', exact: true }).click()
+  await report.getByRole('button', { name: 'Show “Shelf”' }).click()
+  await expect.poll(names).toEqual(['Title', 'Kind', 'Price'])
+  await page.keyboard.press('Escape')
+  await report.getByRole('button', { name: 'View settings' }).click()
+  const settings = report.getByRole('group', { name: 'View settings' })
+  await settings.getByRole('button', { name: 'Sort' }).click()
+  await expect(settings.getByLabel('Sort by')).toHaveValue('Kind')
+  await settings.getByLabel('Then by').first().selectOption('')
+  await expect(head('Price')).not.toHaveAttribute('aria-sort', /./)
+
+  // a name with a comma stays one column
+  const list = await create('Tools with a cost')
+  const tool = await create('Tool 13', list)
+  await ctx.request.put(`/api/pages/${tool}/properties`, { headers, data: { properties: [{ key: 'Kind', type: 'text', value: 'Saw' }, { key: 'Cost, net', type: 'number', value: 7 }, { key: 'Off %', type: 'number', value: 5 }] } })
+  await ctx.request.put(`/api/pages/${list}/content`, { headers, data: { content: { type: 'doc', content: [{ type: 'macro', attrs: { name: 'detailssummary', params: { parent: '@self' } } }] } } })
+  await page.goto(`/pages/${list}`)
+  await expect(rows).toHaveCount(1, { timeout: 20_000 })
+  await menu('Cost, net', 'Move to the left')
+  await expect.poll(names).toEqual(['Title', 'Cost, net', 'Kind', 'Off %'])
+  await expect(rows.first().locator('td').nth(1)).toHaveText('7')
+  await head('Off %').locator('.sort-head').click()
+  await head('Cost, net').locator('.sort-head').click({ modifiers: ['Shift'] })
+  await menu('Cost, net', 'Save this order for everyone')
+  await expect(head('Cost, net')).toHaveAttribute('aria-sort', 'ascending')
+  await expect(head('Off %')).toHaveAttribute('aria-sort', 'ascending')
   await ctx.close()
 })
 

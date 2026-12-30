@@ -57,5 +57,15 @@ export function valuesOf(r: ReportRow, property: string, list: boolean) {
   return list && text ? parts(text) : [text]
 }
 
+/** What is set for a column, in an object by its name in lower case. (Not what every object has:
+ *  a column can be called “Constructor”.) */
+export const setFor = <T>(all: Record<string, T>, col: string): T | undefined => (Object.hasOwn(all, col.toLowerCase()) ? all[col.toLowerCase()] : undefined)
+
+/** A name in a parameter that lists names or `name:value, …`: it can have a comma itself. (The server
+ *  reads them in `names_in`.) */
+export const nameInList = (name: string) => name.replace(/[%,]/g, encodeURIComponent)
+export const nameFromList = (name: string) => name.replace(/%2C|%25/gi, decodeURIComponent)
+export const namesParam = (names: string[]) => names.map(nameInList).join(', ')
+
 /** The type the pages of a report give a property. */
 export const typeOf = (rows: ReportRow[], col: string) => rows.map((r) => find(r.values, col)?.type).find(Boolean)
