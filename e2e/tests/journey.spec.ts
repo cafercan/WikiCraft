@@ -1646,6 +1646,59 @@ test('find and replace in the editor', async ({ browser }) => {
   await ctx.close()
 })
 
+test('find in the page scrolls to the match and finds mentions, which replacing leaves alone', async ({ browser }) => {
+  const ctx = await browser.newContext({ storageState: ownerState })
+  const page = await ctx.newPage()
+  await page.goto('/spaces/PRODUCT')
+  const id = await page.evaluate(async () => {
+    const me = (await (await fetch('/api/me')).json()).user
+    const para = (...content: object[]) => ({ type: 'paragraph', content })
+    const text = (t: string) => ({ type: 'text', text: t })
+    const lines = Array.from({ length: 80 }, (_, i) => para(text(i % 30 === 20 ? `lighthouse ${i}` : `line ${i}`)))
+    const closed = { type: 'details', content: [{ type: 'detailsSummary', content: [text('More')] }, { type: 'detailsContent', content: [para(text('hidden treasure'))] }] }
+    const content = { type: 'doc', content: [...lines, closed, para(text('ask '), { type: 'mention', attrs: { id: me.id, label: me.name } }, text(' or Olivia'))] }
+    const r = await fetch('/api/pages', { method: 'POST', headers: { 'content-type': 'application/json', 'x-wikicraft': '1' }, body: JSON.stringify({ spaceKey: 'PRODUCT', title: 'A long page', content }) })
+    return (await r.json()).id as string
+  })
+  await page.goto(`/pages/${id}`)
+  await expect(page.locator('.ProseMirror[contenteditable="true"]')).toBeVisible({ timeout: 20_000 })
+  const find = page.locator('.find-bar input[data-role=find]')
+  const current = page.locator('.ProseMirror .find-current')
+  for (const reading of [false, true]) {
+    if (reading) {
+      // without the last match selected, which the bar would start at
+      await page.waitForTimeout(3000)
+      await page.reload()
+      await expect(page.locator('.ProseMirror[contenteditable="true"]')).toBeVisible({ timeout: 20_000 })
+      await page.getByRole('button', { name: 'Done editing', exact: true }).click()
+    }
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+    await page.keyboard.press('Control+h')
+    if (reading) await page.keyboard.press('Control+f')
+    await find.fill('lighthouse')
+    await expect(page.locator('.find-count')).toHaveText('1 of 2')
+    await expect(current).toBeInViewport()
+    await find.press('Enter')
+    await expect(page.locator('.find-count')).toHaveText('2 of 2')
+    await expect(current).toBeInViewport()
+    await find.fill('treasure')
+    await expect(current).toBeInViewport()
+    await find.fill('@olivia ow')
+    await expect(page.locator('.find-count')).toHaveText('1 of 1')
+    await expect(current).toBeInViewport()
+    if (!reading) {
+      await find.fill('olivia')
+      await expect(page.locator('.find-count')).toHaveText('1 of 2')
+      await page.locator('.find-bar input[data-role=replace]').fill('Max')
+      await page.locator('.find-bar').getByRole('button', { name: 'All' }).click()
+      await expect(page.locator('.ProseMirror')).toContainText('ask @Olivia Owner or Max')
+    }
+    await page.keyboard.press('Escape')
+    await expect(page.locator('.find-bar')).toHaveCount(0)
+  }
+  await ctx.close()
+})
+
 test('phone layout never scrolls sideways', async ({ browser }) => {
   const ctx = await browser.newContext({ storageState: ownerState, viewport: { width: 390, height: 844 } })
   const page = await ctx.newPage()
