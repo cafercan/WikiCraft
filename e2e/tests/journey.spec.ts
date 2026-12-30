@@ -2,6 +2,7 @@
 // search, sharing, export, two-factor sign-in and accessibility. Tests run in order and build
 // on each other.
 
+import { readFileSync } from 'node:fs'
 import { createHmac } from 'node:crypto'
 import AxeBuilder from '@axe-core/playwright'
 import { expect, firefox, test, type Browser, type BrowserContext, type Locator, type Page } from '@playwright/test'
@@ -2749,6 +2750,102 @@ test('the columns of a properties report are sorted, moved, hidden and made wide
   await menu('Cost, net', 'Save this order for everyone')
   await expect(head('Cost, net')).toHaveAttribute('aria-sort', 'ascending')
   await expect(head('Off %')).toHaveAttribute('aria-sort', 'ascending')
+  await ctx.close()
+})
+
+test('a properties report has totals below its columns, and its rows can be downloaded as CSV', async ({ browser }) => {
+  const ctx = await browser.newContext({ storageState: ownerState, locale: 'en-US' })
+  const headers = { 'x-wikicraft': '1' }
+  const create = async (title: string, parentId?: string) => {
+    const r = await ctx.request.post('/api/pages', { headers, data: { spaceKey: 'PRODUCT', title, parentId, markdown: title } })
+    expect(r.status()).toBe(201)
+    return (await r.json()).id as string
+  }
+  const parent = await create('Orders to add up')
+  for (let i = 1; i <= 12; i++) {
+    const id = await create(i === 1 ? '=1+1, "odd"' : `Order ${String(i).padStart(2, '0')}`, parent)
+    const properties = [{ key: 'State', type: 'select', value: i % 3 ? 'Open' : 'Paid' }, { key: 'Cost', type: 'number', value: i === 12 ? null : i + 0.1 }, { key: 'Due', type: 'date', value: `2027-03-${String(i).padStart(2, '0')}` }]
+    expect((await ctx.request.put(`/api/pages/${id}/properties`, { headers, data: { properties } })).ok()).toBe(true)
+  }
+  const put = (params: object) => ctx.request.put(`/api/pages/${parent}/content`, { headers, data: { content: { type: 'doc', content: [{ type: 'macro', attrs: { name: 'detailssummary', params: { parent: '@self', headings: 'State, Cost, Due', pageSize: '10', ...params } } }] } } })
+  await put({})
+  const saved = async () => JSON.stringify((await (await ctx.request.get(`/api/pages/${parent}`)).json()).content)
+
+  const page = await ctx.newPage()
+  await page.goto(`/pages/${parent}`)
+  const report = page.locator('[data-macro="detailssummary"]')
+  const rows = report.locator('tr.table-row')
+  const total = report.locator('tfoot td')
+  const calculate = async (name: string, what: string) => {
+    const head = report.getByRole('columnheader').filter({ has: page.getByRole('button', { name, exact: true }) })
+    await head.hover()
+    await head.getByRole('button', { name: `Column “${name}”` }).click()
+    const menu = page.getByRole('group', { name: `Column “${name}”` })
+    await menu.getByRole('button', { name: 'Calculate…' }).click()
+    await menu.getByRole('button', { name: what, exact: true }).click()
+  }
+  await expect(rows).toHaveCount(10, { timeout: 20_000 })
+  await expect(total).toHaveCount(0)
+
+  // while the page is edited, for everyone
+  await calculate('Cost', 'Sum')
+  await expect(total.nth(2)).toHaveText('Sum 67.1')
+  await expect.poll(saved, { timeout: 20_000 }).toContain('"totals":"cost:sum"')
+
+  // a reader's own, of all rows and not only those on this page of the table
+  await page.getByRole('button', { name: 'Done editing' }).click()
+  await calculate('Cost', 'Empty')
+  await expect(total.nth(2)).toHaveText('Empty 1')
+  await calculate('Cost', 'Average')
+  await expect(total.nth(2)).toHaveText('Average 6.1')
+  await calculate('Due', 'Latest')
+  await expect(total.nth(3)).toHaveText('Latest Mar 12, 2027')
+  await calculate('State', 'Different values')
+  await expect(total.nth(1)).toHaveText('Different values 2')
+  expect(await saved()).toContain('"totals":"cost:sum"')
+
+  // of what the search leaves
+  const search = report.getByRole('textbox', { name: 'Search this report' })
+  await search.fill('Paid')
+  await expect(rows).toHaveCount(4)
+  await expect(total.nth(1)).toHaveText('Different values 1')
+  await calculate('Cost', 'Sum')
+  await expect(total.nth(2)).toHaveText('Sum 18.3')
+  const csv = async () => {
+    const [file] = await Promise.all([page.waitForEvent('download'), report.getByRole('button', { name: 'Download the table as CSV' }).click()])
+    expect(file.suggestedFilename()).toMatch(/^Orders to add up.*\.csv$/)
+    return readFileSync(await file.path(), 'utf8')
+  }
+  expect((await csv()).split('\r\n')).toEqual(['\ufeffTitle,State,Cost,Due', 'Order 03,Paid,3.1,2027-03-03', 'Order 06,Paid,6.1,2027-03-06', 'Order 09,Paid,9.1,2027-03-09', 'Order 12,Paid,,2027-03-12', ''])
+  await search.fill('')
+  await expect(rows).toHaveCount(10)
+  await expect(total.nth(2)).toHaveText('Sum 67.1')
+  const all = await csv()
+  expect(all.trim().split('\r\n')).toHaveLength(13)
+  // a spreadsheet doesn't run it
+  expect(all).toContain(`"'=1+1, ""odd"""`)
+
+  // not for those who may not export
+  await page.route('**/api/features', async (route) => {
+    const response = await route.fetch()
+    await route.fulfill({ response, json: { ...(await response.json()), exports: false } })
+  })
+  await page.reload()
+  await expect(report.getByRole('button', { name: 'Columns', exact: true })).toBeVisible({ timeout: 20_000 })
+  await expect(report.getByRole('button', { name: 'Download the table as CSV' })).toHaveCount(0)
+  await page.unroute('**/api/features')
+
+  // remembered for the reader
+  await page.reload()
+  await page.getByRole('button', { name: 'Done editing' }).click()
+  await expect(total.nth(3)).toHaveText('Latest Mar 12, 2027', { timeout: 20_000 })
+
+  // each group has its own
+  await put({ group: 'State', layout: 'table', totals: 'cost:sum' })
+  await page.reload()
+  await expect(report.locator('tbody .table-total')).toHaveCount(2, { timeout: 20_000 })
+  await expect(report.locator('tbody .table-total').filter({ hasText: '18.3' })).toHaveCount(1)
+  await expect(report.locator('tfoot')).toContainText('Sum 67.1')
   await ctx.close()
 })
 

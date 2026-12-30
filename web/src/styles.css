@@ -525,6 +525,8 @@ button.menu-item { width: 100%; border: 0; background: none; font: inherit; colo
   .macro-table-wrap.wide, .props-board-col { max-height: none !important; overflow: visible !important; }
   .props-table { table-layout: auto !important; min-width: 0 !important; }
   .props-table col { width: auto !important; }
+  /* once, not on each sheet */
+  .props-table tfoot { display: table-row-group; }
   .props-table :is(th, td) { position: static !important; }
   .sort-head { min-width: 0 !important; }
   .props-table .table-add { display: none; }
@@ -1104,6 +1106,11 @@ th:is(:hover, :focus-within) > .head-menu-btn, .head-menu-btn[aria-expanded="tru
 .head-menu .menu-item:disabled { opacity: .4; cursor: default; }
 .head-menu .menu-item svg { flex: none; color: var(--text-soft); }
 .view-sort { display: grid; gap: 6px; }
+.head-menu .no-icon { flex: none; width: 15px; }
+.props-table .table-total td { background: var(--bg-soft); font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.props-table tfoot td { font-weight: 600; }
+.props-table tfoot .faint { font-weight: 400; }
+.props-table .table-total .faint { display: block; font-size: 12px; }
 .sort-head > span { font-size: 13px; }
 .sort-head:hover, th[aria-sort] > .sort-head { color: var(--text); }
 .sort-head:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; border-radius: 6px; }
@@ -1118,7 +1125,7 @@ th:is(:hover, :focus-within) > .head-menu-btn, .head-menu-btn[aria-expanded="tru
 .macro-table-wrap.wide[data-fits] thead th { top: var(--sticky-top); }
 .macro-table-wrap.wide:not([data-fits]) { max-height: 80vh; overflow: auto; }
 @media (min-width: 601px) {
-  .macro-table-wrap.wide:not([data-fits]) :is(thead th:first-child, .cell-title) { position: sticky; inset-inline-start: 0; z-index: 1; box-shadow: 1px 0 0 var(--border); }
+  .macro-table-wrap.wide:not([data-fits]) :is(thead th:first-child, .cell-title, .table-total > td:first-child) { position: sticky; inset-inline-start: 0; z-index: 1; box-shadow: 1px 0 0 var(--border); }
   .macro-table-wrap.wide:not([data-fits]) thead th:first-child { z-index: 3; }
 }
 .macro-table-wrap.wide { scroll-margin-top: calc(var(--sticky-top, 47px) + 12px); }
