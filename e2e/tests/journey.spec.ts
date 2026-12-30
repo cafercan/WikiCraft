@@ -1571,6 +1571,19 @@ test('a commenter anchors a thread without editing the page', async ({ browser }
   await ownerContext.close()
 })
 
+test('the attachments panel stays in view beside wide content', async ({ browser }) => {
+  const ctx = await browser.newContext({ storageState: ownerState })
+  const page = await ctx.newPage()
+  const r = await ctx.request.post('/api/pages', { headers: { 'x-wikicraft': '1' }, data: { spaceKey: 'PRODUCT', title: 'Wide code', markdown: `\`\`\`\n${'wide '.repeat(80)}\n\`\`\`` } })
+  const id = (await r.json()).id as string
+  await page.goto(`/pages/${id}`)
+  await expect(page.locator('.ProseMirror pre')).toBeVisible({ timeout: 20_000 })
+  await page.getByTitle('Attachments').click()
+  const panel = (await page.locator('.side-panel').boundingBox())!
+  expect(panel.x + panel.width).toBeLessThanOrEqual(page.viewportSize()!.width)
+  await ctx.close()
+})
+
 test('a public link shows the page without an account', async ({ browser }) => {
   const ctx = await browser.newContext({ storageState: ownerState })
   const page = await ctx.newPage()
