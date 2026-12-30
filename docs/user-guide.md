@@ -77,6 +77,8 @@ jump to where they are.
 - **Links while editing**: a click puts the cursor into the link and shows its address with
   buttons to *open*, *edit* or *remove* it; Ctrl/Cmd+click opens it directly. An address typed
   without `https://` (e.g. `example.com`) gets it added.
+- **Show as a link** in the toolbar of a selected image puts a link in its place: the text is the
+  image’s caption or name, and a click on it opens the image.
 - Paste Markdown, a table from a spreadsheet or an image: it becomes formatted content.
 - The handle left of a block moves the block when you drag it. A click on it opens a menu to
   duplicate or delete the block, or to turn it into other text: a heading, a list, a quote, code.

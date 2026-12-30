@@ -167,6 +167,31 @@ test('links can be opened, changed and removed while editing', async ({ browser 
   await ctx.close()
 })
 
+test('an image is replaced by a link that opens it', async ({ browser }) => {
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
+  const ctx = await browser.newContext({ storageState: ownerState })
+  const page = await ctx.newPage()
+  const headers = { 'x-wikicraft': '1' }
+  const add = async (data: object) => (await (await ctx.request.post('/api/pages', { headers, data: { spaceKey: 'PRODUCT', ...data } })).json()).id as string
+  const holder = await add({ title: 'Picture holder' })
+  const [file] = await (await ctx.request.post(`/api/pages/${holder}/attachments`, { headers, multipart: { file: { name: 'dot.png', mimeType: 'image/png', buffer: png } } })).json()
+  const src = `/api/attachments/${file.id}/content`
+  const image = { type: 'image', attrs: { src, alt: 'dot.png', width: 100 } }
+  const id = await add({ title: 'A picture as a link', content: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'See ' }, image, { type: 'text', text: ' for more' }] }] } })
+  await page.goto(`/pages/${id}`)
+  const img = page.locator('.ProseMirror[contenteditable="true"] .image-frame img')
+  await img.click({ position: { x: 75, y: 65 }, timeout: 20_000 })
+  await page.locator('.image-toolbar').getByRole('button', { name: /Show as a link/ }).click()
+  await expect(img).toHaveCount(0)
+  const a = page.locator(`.ProseMirror a[href="${src}"]`)
+  await expect(a).toHaveText('dot.png')
+  await expect(page.locator('.ProseMirror')).toContainText('See dot.png for more')
+  await page.getByRole('button', { name: 'Done editing', exact: true }).click()
+  const [opened] = await Promise.all([ctx.waitForEvent('page'), a.click()])
+  await expect(opened).toHaveURL(new RegExp(`${src}$`))
+  await ctx.close()
+})
+
 test('the link dialog links pages, files and headings, and sets the link text (#40)', async ({ browser }) => {
   const ctx = await browser.newContext({ storageState: ownerState })
   const page = await ctx.newPage()

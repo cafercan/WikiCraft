@@ -2,7 +2,8 @@ import { t } from '../i18n'
 import { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { NodeViewWrapper, type ReactNodeViewProps } from '@tiptap/react'
-import { AlignCenter, AlignLeft, AlignRight, Captions, Download, ExternalLink, Maximize2, PenTool, Trash2, Type, WrapText, X, ZoomIn, Square } from 'lucide-react'
+import { AlignCenter, AlignLeft, AlignRight, Captions, Download, ExternalLink, Link as LinkIcon, Maximize2, PenTool, Trash2, Type, WrapText, X, ZoomIn, Square } from 'lucide-react'
+import { TextSelection } from '@tiptap/pm/state'
 import { api, type Attachment } from '../api'
 
 const DrawingEditor = lazy(() => import('./DrawingEditor'))
@@ -131,6 +132,23 @@ export function ImageView({ node, updateAttributes, deleteNode, selected, editor
     if (v !== null) update({ alt: v.trim() || null })
   }
 
+  // the image becomes a link to it, with its caption or name as the text
+  const showAsLink = () => {
+    const pos = typeof getPos === 'function' ? getPos() : undefined
+    if (typeof pos !== 'number') return
+    const { schema } = editor
+    const link = schema.marks.link.create({ href: src })
+    editor
+      .chain()
+      .focus()
+      .command(({ tr }) => {
+        tr.replaceWith(pos, pos + node.nodeSize, schema.text(caption?.trim() || alt?.trim() || t('Image'), link.addToSet(node.marks)))
+        tr.setSelection(TextSelection.create(tr.doc, pos + 1)).setMeta('preventAutolink', true)
+        return true
+      })
+      .run()
+  }
+
   const btn = (title: string, active: boolean, onClick: () => void, icon: React.ReactNode) => (
     <button type="button" className={`icon-btn${active ? ' active' : ''}`} title={title} aria-label={title} onMouseDown={(e) => e.preventDefault()} onClick={onClick}>
       {icon}
@@ -183,6 +201,7 @@ export function ImageView({ node, updateAttributes, deleteNode, selected, editor
                 ;(document.activeElement as HTMLElement | null)?.blur?.()
                 setAnnotate(true)
               }, <PenTool size={15} />)}
+              {btn(t('Show as a link: the text opens the image'), false, showAsLink, <LinkIcon size={15} />)}
               <span className="sep" />
               {btn(t('Delete image'), false, () => deleteNode(), <Trash2 size={15} />)}
             </span>

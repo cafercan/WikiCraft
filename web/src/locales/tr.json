@@ -1764,6 +1764,7 @@
  "Show {count} more": "{count} tane daha göster",
  "Show all": "Tümünü göster",
  "Show an image by its URL": "Bir resmi URL’siyle göster",
+ "Show as a link: the text opens the image": "Bağlantı olarak göster: metin görseli açar",
  "Show beside the page": "Sayfanın yanında göster",
  "Show comments": "Yorumları göster",
  "Show fewer": "Daha az göster",
