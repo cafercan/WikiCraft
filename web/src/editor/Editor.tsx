@@ -328,7 +328,9 @@ function LiveEditor({ pageId, user, editable, onPresence, onSynced, onCommentCli
           }
           return false
         },
-        handleDrop: (_view, event) => {
+        handleDrop: (view, event) => {
+          // an image of this page that is moved: some browsers also offer it as a file
+          if (view.dragging) return false
           const files = Array.from((event as DragEvent).dataTransfer?.files ?? [])
           if (files.length && editorRef.current) {
             event.preventDefault()
