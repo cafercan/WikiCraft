@@ -1,10 +1,10 @@
 import { t as tr } from '../i18n'
-import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { CircleMinus, ExternalLink, MoreVertical, Pencil, Trash2 } from 'lucide-react'
 import { api } from '../api'
 import { useToast } from '../ui'
+import { useFloatingMenu } from './floatingMenu'
 
 interface NamedFile {
   id: string
@@ -35,44 +35,7 @@ export async function renameFile(file: NamedFile) {
 export function FileMenu({ file, page, mayRename = true, mayDelete = true, onRemove }: { file: NamedFile; page: string; mayRename?: boolean; mayDelete?: boolean; onRemove: () => Promise<unknown> }) {
   const qc = useQueryClient()
   const toast = useToast()
-  const button = useRef<HTMLButtonElement>(null)
-  const menu = useRef<HTMLDivElement>(null)
-  const [place, setPlace] = useState<DOMRect | null>(null)
-  const open = !!place
-  useEffect(() => {
-    if (!open) return
-    menu.current?.querySelector<HTMLElement>('a, button')?.focus({ preventScroll: true })
-    const close = () => setPlace(null)
-    const move = () => { if (button.current?.isConnected) setPlace(button.current.getBoundingClientRect()) }
-    const away = (e: PointerEvent) => { if (!menu.current?.contains(e.target as Node) && !button.current?.contains(e.target as Node)) close() }
-    // on the document: before a page preview, which would close as well
-    const key = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation()
-        close()
-        button.current?.focus()
-        return
-      }
-      const step = e.key === 'ArrowDown' || (e.key === 'Tab' && !e.shiftKey) ? 1 : e.key === 'ArrowUp' || e.key === 'Tab' ? -1 : 0
-      if (!step) return
-      // round and round: the menu is at the end of the document, not beside its button
-      e.preventDefault()
-      e.stopPropagation()
-      const items = [...menu.current?.querySelectorAll<HTMLElement>('a, button') ?? []]
-      const at = items.indexOf(document.activeElement as HTMLElement)
-      items.at((Math.max(at, step < 0 ? 0 : -1) + step) % items.length)?.focus()
-    }
-    document.addEventListener('pointerdown', away, true)
-    document.addEventListener('keydown', key, true)
-    window.addEventListener('scroll', move, true)
-    window.addEventListener('resize', move)
-    return () => {
-      document.removeEventListener('pointerdown', away, true)
-      document.removeEventListener('keydown', key, true)
-      window.removeEventListener('scroll', move, true)
-      window.removeEventListener('resize', move)
-    }
-  }, [open])
+  const { button, menu, place, setPlace, open, style } = useFloatingMenu(240, 190)
   const run = async (work: () => Promise<unknown>) => {
     setPlace(null)
     button.current?.focus()
@@ -87,7 +50,6 @@ export function FileMenu({ file, page, mayRename = true, mayDelete = true, onRem
     await api.del(`/attachments/${file.id}`)
   }
   const name = tr('More for {filename}', { filename: file.filename })
-  const rtl = document.documentElement.dir === 'rtl'
   return (
     <>
       <button ref={button} type="button" className="file-menu-btn" title={name} aria-label={name} aria-expanded={open} onClick={(e) => { e.stopPropagation(); setPlace(open ? null : e.currentTarget.getBoundingClientRect()) }}><MoreVertical size={14} aria-hidden="true" /></button>
@@ -97,10 +59,7 @@ export function FileMenu({ file, page, mayRename = true, mayDelete = true, onRem
           className="menu file-menu"
           role="group"
           aria-label={name}
-          style={{
-            left: Math.max(8, Math.min(rtl ? place.right - 240 : place.left, window.innerWidth - 248)),
-            ...(place.bottom > window.innerHeight - 190 ? { bottom: window.innerHeight - place.top + 4 } : { top: place.bottom + 4 }),
-          }}
+          style={style}
           onClick={(e) => e.stopPropagation()}
         >
           <div className="file-menu-name" title={file.filename}>{file.filename}</div>

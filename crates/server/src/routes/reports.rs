@@ -272,19 +272,22 @@ async fn property_rows(state: &AppState, p: &Principal, q: &ReportQuery) -> ApiR
 }
 
 /// Rows in the order of a property, as the report has them on the page: numbers by their value,
-/// also inside a text (`Sprint 2`, `Sprint 10`), and pages without the property last.
+/// also inside a text (`Sprint 2`, `Sprint 10`), and pages without the property last. `@title`: by
+/// title.
 fn sort_rows(rows: &mut [PropertyRow], by: &str, reverse: bool) {
-    if by.is_empty() {
-        return;
-    }
-    let value = |(_, props, _): &PropertyRow| props.iter().find(|(k, _)| k.eq_ignore_ascii_case(by)).map(|(_, v)| v.trim().to_string()).unwrap_or_default();
+    let key = by.to_lowercase();
+    let value = |(page, props, _): &PropertyRow| match by {
+        "@title" => page.title.clone(),
+        _ => props.iter().find(|(k, _)| k.to_lowercase() == key).map(|(_, v)| v.trim().to_string()).unwrap_or_default(),
+    };
     rows.sort_by(|a, b| {
         let (x, y) = (value(a), value(b));
         if x.is_empty() || y.is_empty() {
             return x.is_empty().cmp(&y.is_empty());
         }
         let order = match (x.parse::<f64>(), y.parse::<f64>()) {
-            (Ok(x), Ok(y)) => x.total_cmp(&y),
+            // (a title is a text, also `1.10`)
+            (Ok(x), Ok(y)) if by != "@title" => x.total_cmp(&y),
             _ => natural_key(&x).cmp(&natural_key(&y)),
         };
         if reverse { order.reverse() } else { order }
@@ -740,7 +743,14 @@ pub async fn snapshot(
                 }
                 table.push((r, props, typed));
             }
-            sort_rows(&mut table, get("sortBy").unwrap_or_default().trim(), get("reverseSort").as_deref() == Some("true"));
+            // `Status, Due` and `false, true`: from the last to the first, as equal rows stay in their order
+            let down = list(&get("reverseSort"));
+            // (the name of a property can have a comma itself)
+            let whole = get("sortBy").unwrap_or_default().trim().to_string();
+            let sort_by = if columns.iter().any(|c| c.to_lowercase() == whole.to_lowercase()) { vec![whole] } else { list(&get("sortBy")) };
+            for (i, by) in sort_by.iter().enumerate().rev() {
+                sort_rows(&mut table, by, down.get(i).is_some_and(|d| d == "true"));
+            }
             let headings = list(&get("headings"));
             let mut columns: Vec<String> = if headings.is_empty() { columns.into_iter().take(8).collect() } else { headings };
             // the page has the groups as columns of a board or sections of a table

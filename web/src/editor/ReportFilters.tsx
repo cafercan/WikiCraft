@@ -23,35 +23,42 @@ export type Filters = Record<string, Filter>
 const isRange = (type?: string) => type === 'date' || type === 'number'
 const isSet = (f?: Filter) => !!f && !!(f.values?.length || f.from || f.to)
 
-/** The reader's filters for each view of a report, remembered in the browser. */
-export function useReportFilters(id: string | undefined, view: string) {
-  const key = `wc-filter-${id}`
-  const [all, setAll] = useState<Record<string, Filters>>(() => {
+/** What a reader chose for each view of a report, remembered in the browser. */
+export function useOwn<T>(kind: string, id: string | undefined, view: string) {
+  const key = `wc-${kind}-${id}`
+  const [all, setAll] = useState<Record<string, T>>(() => {
     try {
       const saved: unknown = JSON.parse((id && localStorage.getItem(key)) || '{}')
-      return saved && typeof saved === 'object' ? saved as Record<string, Filters> : {}
+      return saved && typeof saved === 'object' ? saved as Record<string, T> : {}
     } catch {
       return {}
     }
   })
-  const filters = all[view] ?? {}
-  const save = (now: Record<string, Filters>) => {
+  const save = (now: Record<string, T>) => {
     setAll(now)
     if (!id) return
     if (Object.keys(now).length) localStorage.setItem(key, JSON.stringify(now))
     else localStorage.removeItem(key)
   }
-  const setFilters = (next: Filters) => {
-    const set = Object.fromEntries(Object.entries(next).filter(([, f]) => isSet(f)))
+  const setOwn = (own?: T) => {
     const { [view]: _, ...others } = all
-    save(Object.keys(set).length ? { ...others, [view]: set } : others)
+    save(own === undefined ? others : { ...others, [view]: own })
   }
   /** The view has another name now, or (null) is gone. */
-  const moveFilters = (from: string, to: string | null) => {
+  const move = (from: string, to: string | null) => {
     const { [from]: moved, ...others } = all
     if (moved && from !== to) save(to === null ? others : { ...others, [to]: moved })
   }
-  return [filters, setFilters, moveFilters] as const
+  return [all[view], setOwn, move] as const
+}
+
+export function useReportFilters(id: string | undefined, view: string) {
+  const [filters, setOwn, move] = useOwn<Filters>('filter', id, view)
+  const setFilters = (next: Filters) => {
+    const set = Object.fromEntries(Object.entries(next).filter(([, f]) => isSet(f)))
+    setOwn(Object.keys(set).length ? set : undefined)
+  }
+  return [filters ?? {}, setFilters, move] as const
 }
 
 /** Upper and lower case, accents and the Turkish ı don't matter for a search. */

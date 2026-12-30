@@ -6,17 +6,19 @@ import { t as tr } from '../i18n'
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from 'react-router-dom'
-import { ArrowDown, ArrowLeft, ArrowUp, ArrowUpDown, CalendarRange, Check, CheckSquare, ChevronRight, CircleDot, Clock, Columns3, Download, ExternalLink, Eye, EyeOff, FilePlus2, FileText, GripVertical, List, ListFilter, ListTree, Milestone, MoreHorizontal, PanelRight, Paperclip, Pencil, Plus, Puzzle, Search, SlidersHorizontal, Table2, Tag, Trash2, X } from 'lucide-react'
+import { ArrowLeft, ArrowUpDown, CalendarRange, Check, CheckSquare, ChevronRight, CircleDot, Clock, Columns3, Download, ExternalLink, FilePlus2, FileText, List, ListFilter, ListTree, Milestone, MoreHorizontal, PanelRight, Paperclip, Pencil, Plus, Puzzle, Search, SlidersHorizontal, Table2, Tag, Trash2, X } from 'lucide-react'
 import TemplatePicker from '../components/TemplatePicker'
 import { useToast } from '../ui'
 import { api, formatBytes, formatDate, formatDateOnly, type Attachment, type Page, type PropertyData, type PropertyType } from '../api'
 import { FileMenu, fileUrl } from '../components/FileMenu'
-import { CellEditor, PropertyValue, PropIcon, removeFile, setProperty } from '../components/PageProperties'
+import { CellEditor, PropertyValue, removeFile, setProperty } from '../components/PageProperties'
 import { PropertyOptions } from '../components/PropertyOptions'
 import { autoColor, chosenColor, COLOR_NAMES, LABEL_COLORS } from '../labelColors'
 import { Popover } from '../components/Popover'
 import { LineIcon, parseSymbol } from '../icons'
-import { conditionsWith, filterRows, ReportFilters, ReportSearch, searchRows, useReportFilters } from './ReportFilters'
+import { PickRow, placed, useReorder } from './PickRow'
+import { BY_TITLE, ColumnHeads, columnWidths, ColumnsMenu, parseSort, parseWidths, sortParams, sortRows, TITLE, useWidths, widthsParam, type ColumnActions, type Sort, type Widths } from './ReportColumns'
+import { conditionsWith, filterRows, ReportFilters, ReportSearch, searchRows, useOwn, useReportFilters } from './ReportFilters'
 import { find, holdsSeveral, isList, parts, same, typeOf, valuesOf, type ReportPage, type ReportRow } from './reportRows'
 import { TableScrollbar } from './TableScrollbar'
 import { AT_FIRST, keepSelection, pagerSizes, ReportFooter, ShowMore, shownOf, usePrinting } from './ReportPaging'
@@ -205,26 +207,6 @@ function groupRows(rows: ReportRow[], listed: ReportRow[], group: string, first:
     .filter((c) => !hidden.some((h) => same(h, c.name || NO_VALUE)) && !(hideEmpty && !c.rows.length))
 }
 
-/** What the reader sorts a table by: a property, or the title (null). */
-type Sort = { by: string | null; reverse: boolean }
-const sameColumn = (a: string | null, b: string | null) => (a === null || b === null ? a === b : same(a, b))
-
-/** Rows in the order of a property; pages without it come last. */
-function sortRows(rows: ReportRow[], by: string | null, reverse: boolean) {
-  if (by === null) return [...rows].sort((a, b) => a.page.title.localeCompare(b.page.title, undefined, { numeric: true }) * (reverse ? -1 : 1))
-  if (!by) return rows
-  const val = (r: ReportRow) => {
-    const typed = find(r.values, by)
-    return typed && (typed.type === 'date' || typed.type === 'number') && typed.value !== null ? String(typed.value) : find(r.properties, by) ?? ''
-  }
-  return [...rows].sort((a, b) => {
-    const [x, y] = [val(a), val(b)]
-    if (!x || !y) return Number(!x) - Number(!y)
-    const order = Number(x) - Number(y)
-    return (Number.isNaN(order) ? x.localeCompare(y, undefined, { numeric: true }) : order) * (reverse ? -1 : 1)
-  })
-}
-
 /** A scrollbar that stays in view for a board or table wider than the page: the browser's own is
  *  below the last row, often out of the window. */
 function useScrollbar() {
@@ -250,43 +232,11 @@ function useScrollbar() {
   return box
 }
 
-/** How many characters wide each column is at least: as its longest value, up to a point. The
- *  columns share the rest of the page; when there is none, the table scrolls sideways. */
-function columnWidths(rows: ReportRow[], columns: string[], lists: Set<string>) {
-  // (most letters are narrower than the 0 that `ch` stands for)
-  const longest = (values: string[]) => Math.ceil(values.reduce((n, v) => Math.max(n, v.length), 0) * 0.9)
-  const fit = (n: number, most: number) => Math.min(most, Math.max(6, n))
-  return {
-    title: Math.max(16, fit(longest(rows.map((r) => r.page.title)), 34)),
-    columns: columns.map((c) => {
-      const type = typeOf(rows, c)
-      // (a date as the reader's language writes it; labels have a margin)
-      const value = type === 'date' ? 12 : longest(rows.flatMap((r) => valuesOf(r, c, lists.has(c)))) + (lists.has(c) || type === 'select' ? 3 : 0)
-      // the head has an icon, and an arrow when it is sorted by
-      return fit(Math.max(value, longest([c]) + 4), 26)
-    }),
-  }
-}
-
-function WideTable({ children }: { children: React.ReactNode }) {
+function WideTable({ style, children }: { style?: React.CSSProperties; children: React.ReactNode }) {
   return (
     <div className="macro-table-wrap wide" ref={useScrollbar()}>
-      <table className="macro-table props-table">{children}</table>
+      <table className="macro-table props-table" style={style}>{children}</table>
     </div>
-  )
-}
-
-/** The head of a column. A click sorts by it: up, down, and as the view has it again. */
-function SortHead({ name, col, type, width, sort, onSort }: { name: string; col: string | null; type?: PropertyType; width: number; sort: Sort; onSort: (col: string | null) => void }) {
-  const on = sameColumn(sort.by, col)
-  return (
-    <th scope="col" ref={keepSelection} data-num={type === 'number' || undefined} aria-sort={on ? (sort.reverse ? 'descending' : 'ascending') : undefined}>
-      <button className="sort-head" style={{ minWidth: `${width}ch` }} title={tr('Sort by {name}', { name })} aria-label={name} onClick={() => onSort(col)}>
-        {type && <PropIcon type={type} />}
-        <span>{name}</span>
-        {on && (sort.reverse ? <ArrowDown size={13} aria-hidden="true" /> : <ArrowUp size={13} aria-hidden="true" />)}
-      </button>
-    </th>
   )
 }
 
@@ -426,7 +376,7 @@ function PageLink({ page, direct, onOpen, children, ...rest }: { page: ReportRow
 /** A properties report as a table. With a `group` it has a section for each value, which folds;
  *  what a reader folds is remembered in the browser under `memory`. `shown`: the rows of this page
  *  of the table, when it has no groups. */
-function PropertiesTable({ rows, listed, shown, columns, title, group, groups, sort, onSort, colors, memory, addUnder, onAdded, direct, onPreview }: { rows: ReportRow[]; listed: ReportRow[]; shown: ReportRow[]; columns: string[]; title: string; group: string; groups: ReturnType<typeof groupRows>; sort: Sort; onSort: (col: string | null) => void; colors: LabelColors; memory?: string; addUnder?: Page; onAdded: (id: string) => void; direct: boolean; onPreview: (page: ReportRow['page']) => void }) {
+function PropertiesTable({ rows, listed, shown, columns, title, group, groups, sort, viewSort, widths, actions, colors, memory, addUnder, onAdded, direct, onPreview }: { rows: ReportRow[]; listed: ReportRow[]; shown: ReportRow[]; columns: string[]; title: string; group: string; groups: ReturnType<typeof groupRows>; sort: Sort[]; viewSort: Sort[]; widths: Widths; actions: ColumnActions; colors: LabelColors; memory?: string; addUnder?: Page; onAdded: (id: string) => void; direct: boolean; onPreview: (page: ReportRow['page']) => void }) {
   const qc = useQueryClient()
   const toast = useToast()
   const [editing, setEditing] = useState<{ row: ReportRow; col: string; cell: HTMLElement } | null>(null)
@@ -447,10 +397,12 @@ function PropertiesTable({ rows, listed, shown, columns, title, group, groups, s
   const [more, setMore] = useState<Record<string, number>>({})
   const [kept, setKept] = useState<string[]>([])
   const printing = usePrinting()
-  const lists = new Set(columns.filter((c) => isList(rows, c)))
+  // (not again for each step while a width is dragged)
+  const lists = useMemo(() => new Set(columns.filter((c) => isList(rows, c))), [rows, columns.join()])
   const types = columns.map((c) => typeOf(rows, c))
   // of all rows: the columns stay as they are on the next page
-  const width = columnWidths(rows, columns, lists)
+  const chars = useMemo(() => columnWidths(rows, columns, lists), [rows, columns.join(), lists])
+  const sizing = useWidths(columns, chars, widths, actions.onWidths)
   // a value from a table in the page itself is changed there
   const editable = (r: ReportRow, c: string) => !!r.canEdit && (!!find(r.values, c) || find(r.properties, c) === undefined)
   const edit = (row: ReportRow, col: string, cell: HTMLElement) => setEditing({ row, col, cell })
@@ -530,15 +482,9 @@ function PropertiesTable({ rows, listed, shown, columns, title, group, groups, s
   )
   return (
     <>
-    <WideTable>
-      <thead>
-        <tr>
-          <SortHead name={title} col={null} width={width.title} sort={sort} onSort={onSort} />
-          {columns.map((c, i) => (
-            <SortHead key={c} name={c} col={c} type={types[i] ?? 'text'} width={width.columns[i]} sort={sort} onSort={onSort} />
-          ))}
-        </tr>
-      </thead>
+    <WideTable style={sizing.style}>
+      {sizing.cols}
+      <ColumnHeads title={title} columns={columns} types={types} chars={chars} sort={sort} viewSort={viewSort} sizing={sizing} auto={!Object.keys(widths).length} actions={actions} />
       {!group ? <tbody>{(printing ? listed : shown).map(line)}{addLine('')}</tbody> : groups.map((g) => {
         const most = printing ? g.rows.length : more[key(g.name)] ?? AT_FIRST
         const open = !closed.includes(key(g.name))
@@ -580,7 +526,7 @@ function PropertiesTable({ rows, listed, shown, columns, title, group, groups, s
 }
 
 /** What a view of a properties report sets; the rest (labels, spaces, parent) is shared by all. */
-const VIEW_KEYS = ['headings', 'where', 'sortBy', 'reverseSort', 'layout', 'group', 'groupValues', 'groupHidden', 'hideEmpty', 'openIn']
+const VIEW_KEYS = ['headings', 'where', 'sortBy', 'reverseSort', 'layout', 'group', 'groupValues', 'groupHidden', 'hideEmpty', 'openIn', 'widths']
 
 /** A view with a `group` is a board, unless its layout is a table (with a section for each value). */
 const isBoard = (v: Params) => !!v.group && v.layout !== 'table'
@@ -668,18 +614,24 @@ function PropertiesReport({ id, params, page, onParams }: { id?: string; params:
     // (their rows are shown only if just the number of pages, last in the key, differs)
     placeholderData: (last, query) => last && { ...last, otherFilter: JSON.stringify(query?.queryKey.slice(0, -1)) !== JSON.stringify(queryKey.slice(0, -1)) },
   })
-  const headings = csv(view.headings)
+  // the reader's own columns, until those of the view are changed; while the page is edited they are the view's
+  const [ownColumns, setOwnColumns, moveColumns] = useOwn<Params>('columns', id, viewName(view))
+  const columnsOver = `${view.headings ?? ''}|${view.widths ?? ''}|${group}`
+  const own = !onParams && ownColumns?.over === columnsOver ? ownColumns : undefined
+  const headings = csv(own?.headings ?? view.headings)
+  const widths = parseWidths(own?.widths ?? view.widths)
+  const changeColumns = (patch: Params) => (onParams ? change(patch) : setOwnColumns({ ...own, ...patch, over: columnsOver }))
   // the groups of a table already show the property they are made of
   const columns = (headings.length ? headings : (q.data?.columns ?? []).slice(0, 8)).filter((c) => !same(c, group))
   // the reader's own order, until another view is opened or the order of this one is changed
-  const [ownSort, setOwnSort] = useState<(Sort & { over: string }) | null>(null)
-  const viewBy = (view.sortBy ?? '').trim()
-  const viewSort: Sort = { by: viewBy || null, reverse: !!viewBy && view.reverseSort === 'true' }
-  const over = `${viewName(view)} ${viewBy} ${viewSort.reverse}`
-  const sort: Sort = ownSort?.over === over ? ownSort : viewSort
+  const [ownSort, setOwnSort] = useState<{ sort: Sort[]; over: string } | null>(null)
+  const sortSet = parseSort(view.sortBy, view.reverseSort, q.data?.columns ?? [])
+  const viewSort = sortSet.length ? sortSet : BY_TITLE
+  const over = `${viewName(view)} ${JSON.stringify(viewSort)}`
+  const sort = ownSort?.over === over ? ownSort.sort : viewSort
   const loaded = q.data?.rows
   // (the server has them by title)
-  const rows = useMemo(() => sortRows(loaded ?? [], sort === viewSort ? viewBy : sort.by, sort.reverse), [loaded, sort === viewSort, viewBy, sort.by, sort.reverse])
+  const rows = useMemo(() => sortRows(loaded ?? [], sort === viewSort ? sortSet : sort), [loaded, sort === viewSort, JSON.stringify(sort)])
   // the reader's search and filters. A page that was just added is there anyway
   const [search, setSearch] = useState('')
   const [filters, setFilters, moveFilters] = useReportFilters(id, viewName(view))
@@ -699,12 +651,9 @@ function PropertiesReport({ id, params, page, onParams }: { id?: string; params:
     setFresh([])
     change()
   }
-  const sortBy = (col: string | null) => {
+  const sortBy = (next: Sort[] | null) => {
     setFirstRow(0)
-    const now = sameColumn(sort.by, col)
-    const next = { by: col, reverse: now && !sort.reverse, over }
-    // after down: the order of the view, or up again if that is down too
-    setOwnSort(now && sort.reverse && sort !== viewSort && !(viewSort.reverse && sameColumn(viewSort.by, col)) ? null : next)
+    setOwnSort(next && { sort: next, over })
   }
   // one page of a table without groups: the reader picks how many rows it has
   const [size, setSize] = useState(() => Number(id && localStorage.getItem(`wc-rows-${id}`)) || Math.max(0, Number(params.pageSize)) || AT_FIRST)
@@ -753,6 +702,7 @@ function PropertiesReport({ id, params, page, onParams }: { id?: string; params:
     if (patch.name) next.name = freeName(patch.name, views.filter((_, i) => i !== at))
     saveViews(views.map((v, i) => (i === at ? next : v)))
     moveFilters(viewName(view), viewName(next))
+    moveColumns(viewName(view), viewName(next))
     remember(viewName(next))
   }
   /** Makes the reader's filters those of the view, if the server finds the same pages by them. */
@@ -784,8 +734,21 @@ function PropertiesReport({ id, params, page, onParams }: { id?: string; params:
   const plain = views.length === 1 && !group && !view.name
   // a short report needs no search
   const tools = !!q.data && !q.data.otherFilter && (rows.length >= 10 || narrowed)
-  const searchField = tools && <ReportSearch value={search} onChange={(text) => look(() => setSearch(text))} />
+  const columnsMenu = !isBoard(view) && <ColumnsMenu columns={columns} known={(q.data?.columns ?? []).filter((c) => !same(c, group))} onColumns={(next) => changeColumns({ headings: next.join(', ') })} onReset={own && (() => setOwnColumns())} />
+  const searchField = !tools ? own && rows.length > 0 && <span className="report-tools">{columnsMenu}</span> : (
+    <span className="report-tools">
+      <ReportSearch value={search} onChange={(text) => look(() => setSearch(text))} />
+      {columnsMenu}
+    </span>
+  )
   const bar = !plain || !!onParams
+  const actions: ColumnActions = {
+    onSort: sortBy,
+    onSaveSort: onParams && sort !== viewSort ? () => { setOwnSort(null); change(sortParams(sort)) } : undefined,
+    onColumns: (next) => changeColumns({ headings: next.join(', ') }),
+    onWidths: (next) => changeColumns({ widths: widthsParam(next) }),
+    onReset: own && (() => setOwnColumns()),
+  }
   const typed = (property: string) => typeOf(rows, property)
   return (
     <>
@@ -841,11 +804,12 @@ function PropertiesReport({ id, params, page, onParams }: { id?: string; params:
               unused={unused}
               onChange={change}
               onSource={(p) => onParams({ ...plainSource(params), ...p })}
-              onRemove={views.length > 1 ? () => { moveFilters(viewName(view), null); saveViews(views.filter((_, i) => i !== at)); setMenu('') } : undefined}
+              onRemove={views.length > 1 ? () => { moveFilters(viewName(view), null); moveColumns(viewName(view), null); saveViews(views.filter((_, i) => i !== at)); setMenu('') } : undefined}
             />
           </Popover>
         )}
       </div>}
+      {!tools && !bar && searchField && <div className="report-filters"><div />{searchField}</div>}
       {tools && (
         <ReportFilters
           key={at}
@@ -901,7 +865,9 @@ function PropertiesReport({ id, params, page, onParams }: { id?: string; params:
           group={group}
           groups={groups}
           sort={sort}
-          onSort={sortBy}
+          viewSort={viewSort}
+          widths={widths}
+          actions={actions}
           colors={colors}
           memory={id && `wc-closed-${id}-${viewName(view)}`}
           addUnder={onParams && parent ? page : undefined}
@@ -928,27 +894,6 @@ function PropertiesReport({ id, params, page, onParams }: { id?: string; params:
       {preview && <Suspense fallback={null}><PagePreview pageId={preview.id} title={preview.title} center={center} onCenter={setCenter} onClose={closePreview} /></Suspense>}
     </>
   )
-}
-
-function placed<T>(list: T[], from: number, to: number) {
-  const next = [...list]
-  next.splice(to, 0, ...next.splice(from, 1))
-  return next
-}
-
-/** Drag the items of a list to another place. Returns the properties for the item at `i`. */
-function useReorder<T>(list: T[], onChange: (next: T[], to: number) => void) {
-  const [from, setFrom] = useState<number | null>(null)
-  const [to, setTo] = useState<number | null>(null)
-  const end = () => { setFrom(null); setTo(null) }
-  return (i: number) => ({
-    draggable: true,
-    'data-drop': from !== null && from !== i && to === i ? (i < from ? 'before' : 'after') : undefined,
-    onDragStart: (e: React.DragEvent) => { e.stopPropagation(); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', ''); setFrom(i) },
-    onDragOver: (e: React.DragEvent) => { if (from !== null) { e.preventDefault(); e.stopPropagation(); setTo(i) } },
-    onDrop: (e: React.DragEvent) => { if (from !== null) { e.preventDefault(); e.stopPropagation(); if (from !== i) onChange(placed(list, from, i), i) } end() },
-    onDragEnd: end,
-  })
 }
 
 /** A value and its colour; `own`: the one that the view gives it. */
@@ -1002,6 +947,8 @@ function ViewSettings({ view, source, known, rows, unused, onChange, onSource, o
   const row = (to: typeof panel, icon: React.ReactNode, label: string, value: string) => (
     <button className="menu-item" onClick={() => setPanel(to)}>{icon}<span className="spacer">{label}</span><span className="view-menu-value">{value}</span><ChevronRight size={14} className="faint" /></button>
   )
+  const sorts = parseSort(view.sortBy, view.reverseSort, known)
+  const saveSorts = (next: Sort[]) => onChange(sortParams(next))
   const titles = { fields: tr('Properties'), group: tr('Group'), filter: tr('Filter'), sort: tr('Sort'), source: tr('Pages'), open: tr('Open pages') }
   const places = [['', tr('As a page')], ['side', tr('Beside this page')], ['center', tr('In the centre')]]
   const place = places.find(([to]) => to === view.openIn) ?? places[0]
@@ -1016,7 +963,7 @@ function ViewSettings({ view, source, known, rows, unused, onChange, onSource, o
         {row('fields', <List size={15} />, titles.fields, tr('{count} shown', { count: fields.filter((f) => f.on).length }))}
         {row('group', <Columns3 size={15} />, titles.group, group)}
         {row('filter', <ListFilter size={15} />, titles.filter, filters.length ? String(filters.length) : '')}
-        {row('sort', <ArrowUpDown size={15} />, titles.sort, view.sortBy ?? '')}
+        {row('sort', <ArrowUpDown size={15} />, titles.sort, sorts.map((s) => s.by ?? tr('Title')).join(', '))}
         {row('source', <FileText size={15} />, titles.source, source.parent === '@self' ? tr('Below this page') : source.labels || (source.spaces === '@all' ? tr('All spaces') : ''))}
         {row('open', <PanelRight size={15} />, titles.open, place[1])}
         {onRemove && <><div className="menu-sep" /><button className="menu-item" onClick={onRemove}><Trash2 size={15} /> {tr('Delete view')}</button></>}
@@ -1095,16 +1042,21 @@ function ViewSettings({ view, source, known, rows, unused, onChange, onSource, o
       )}
       {panel === 'sort' && (
         <div className="view-menu-body">
-          <select className="select" aria-label={tr('Sort by')} value={view.sortBy ?? ''} onChange={(e) => onChange({ sortBy: e.target.value, reverseSort: '' })}>
-            <option value="">{tr('Title')}</option>
-            {options(view.sortBy ?? '')}
-          </select>
-          {view.sortBy && (
-            <select className="select" aria-label={tr('Order')} value={view.reverseSort ?? ''} onChange={(e) => onChange({ reverseSort: e.target.value })}>
-              <option value="">{tr('Ascending')}</option>
-              <option value="true">{tr('Descending')}</option>
-            </select>
-          )}
+          {[...sorts, ...(sorts.length && sorts.length < 3 ? [null] : []), ...(sorts.length ? [] : [undefined])].map((s, i) => (
+            <div key={i} className="view-sort">
+              <select className="select" aria-label={i ? tr('Then by') : tr('Sort by')} value={s ? s.by ?? TITLE : ''} onChange={(e) => saveSorts(e.target.value || (!i && sorts.length > 1) ? [...sorts.slice(0, i), { by: !e.target.value || e.target.value === TITLE ? null : e.target.value, reverse: false }, ...sorts.slice(i + 1)] : sorts.filter((_, x) => x !== i))}>
+                <option value="">{i ? tr('Then by…') : tr('Title')}</option>
+                {(i > 0 || s?.by === null) && <option value={TITLE}>{tr('Title')}</option>}
+                {options(s?.by ?? '')}
+              </select>
+              {s && (
+                <select className="select" aria-label={tr('Order')} value={String(s.reverse)} onChange={(e) => saveSorts(sorts.map((x, n) => (n === i ? { ...x, reverse: e.target.value === 'true' } : x)))}>
+                  <option value="false">{tr('Ascending')}</option>
+                  <option value="true">{tr('Descending')}</option>
+                </select>
+              )}
+            </div>
+          ))}
         </div>
       )}
       {panel === 'source' && (
@@ -1119,17 +1071,6 @@ function ViewSettings({ view, source, known, rows, unused, onChange, onSource, o
         </div>
       )}
     </>
-  )
-}
-
-/** A line of the view settings: show or hide it, drag it (or use the arrow keys) to move it. */
-function PickRow({ name, on, onToggle, onMove, drag, children }: { name: string; on: boolean; onToggle: () => void; onMove: (by: number) => void; drag: object; children: React.ReactNode }) {
-  return (
-    <div className="pick-row" data-off={!on || undefined} {...drag}>
-      <span className="pick-grip" role="button" tabIndex={0} aria-label={tr('Move “{name}”: arrow up or down', { name })} onKeyDown={(e) => { const by = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0; if (by) { e.preventDefault(); onMove(by) } }}><GripVertical size={14} /></span>
-      <span className="pick-name">{children}</span>
-      <button className="icon-btn" aria-pressed={on} aria-label={tr('Show “{name}”', { name })} onClick={onToggle}>{on ? <Eye size={15} /> : <EyeOff size={15} />}</button>
-    </div>
   )
 }
 

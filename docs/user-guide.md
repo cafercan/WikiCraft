@@ -173,7 +173,12 @@ pages with certain labels.
 
 A long **table** has pages: below it you see how many rows there are, and pick how many to show at a time
 (remembered in your browser). Click the head of a column to sort by it, again for the other direction, and a
-third time for the order that the view has; this changes the table for you only. A group of a table and a column
+third time for the order that the view has; this changes the table for you only. With `Shift`, the
+column comes after those that the table is sorted by already. The arrow at the end of a head has more: move or hide
+the column, and automatic widths. Drag a head to move its column, and the line at its end to change the width (or use
+the arrow keys on it). As a reader you change this for yourself, in your browser, and *Columns as in the view* brings
+back what everyone sees; while you edit the page, columns and widths are changed for everyone, and the order with *Save this order for
+everyone* in the menu of a head. The button beside the search field lists all columns, to show, hide and move them. A group of a table and a column
 of a board show their first 50 pages, and more with *Show more*. Print-outs and exports have all of them.
 A report looks at up to 2000 pages, and says so if there are more.
 

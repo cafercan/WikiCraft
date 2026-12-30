@@ -325,6 +325,9 @@ async fn typed_page_properties_panel_search_and_reports() {
         (json!({"parent": "@self", "sortBy": "effort"}), ["Eridanus", "Draco", "Cygnus"]),
         (json!({"parent": "@self", "sortBy": "Effort", "reverseSort": "true"}), ["Draco", "Eridanus", "Cygnus"]),
         (json!({"parent": "@self"}), ["Cygnus", "Draco", "Eridanus"]),
+        // rows that are equal in the first property are in the order of the next one
+        (json!({"parent": "@self", "sortBy": "Nothing, Effort", "reverseSort": "false, true"}), ["Draco", "Eridanus", "Cygnus"]),
+        (json!({"parent": "@self", "sortBy": "Nothing, @title", "reverseSort": "false, true"}), ["Eridanus", "Draco", "Cygnus"]),
         // the page shows one row at a time, a file has them all
         (json!({"parent": "@self", "pageSize": "1"}), ["Cygnus", "Draco", "Eridanus"]),
     ] {
@@ -344,6 +347,8 @@ async fn typed_page_properties_panel_search_and_reports() {
         (json!({"parent": "@self", "group": "Status", "groupValues": "@none:gray, Open:red, Done:green!"}), vec!["Eridanus", "Cygnus", "Draco"]),
         (json!({"parent": "@self", "group": "Status", "groupHidden": "Open", "sortBy": "Effort"}), vec!["Draco", "Eridanus"]),
         (json!({"parent": "@self", "group": "Status", "groupHidden": "@none, Open"}), vec!["Draco"]),
+        // the first property decides, not the last (that is Eridanus, Draco, Cygnus)
+        (json!({"parent": "@self", "sortBy": "Status, Effort"}), vec!["Draco", "Cygnus", "Eridanus"]),
     ] {
         let (st, r) = app.put(&owner, &format!("/pages/{home}/content"), report(params)).await;
         assert_eq!(st, 200, "{r}");
