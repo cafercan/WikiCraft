@@ -261,6 +261,7 @@ async fn typed_page_properties_panel_search_and_reports() {
     assert_eq!(titles_where("Status = done").await, vec!["Apollo"]);
     assert_eq!(titles_where("Effort >= 3").await, vec!["Apollo"], "numbers compare as numbers (12 >= 3, 2.5 < 3)");
     assert_eq!(titles_where("Effort < 10; Status != Done").await, vec!["Borealis"]);
+    assert_eq!(titles_where("Status = done | open").await, vec!["Apollo", "Borealis"], "one of several values");
     assert_eq!(titles_where("Due < 2027-01-01").await, vec!["Apollo"]);
     assert_eq!(titles_where("Lead ~ rit").await, vec!["Apollo"]);
     // only the pages below one page

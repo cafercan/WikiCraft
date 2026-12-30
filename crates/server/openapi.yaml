@@ -6386,7 +6386,8 @@ paths:
       - name: where
         in: query
         required: false
-        description: conditions such as Status = Done; Effort >= 3 (=, !=, ~ contains, <, <=, >, >=)
+        description: conditions such as Status = Done; Effort >= 3 (=, !=, ~ contains, <, <=, >, >=); = and != take several
+          values, Status = Done | Waiting, and an empty one for pages without a value
         schema: *id001
       - name: parent
         in: query

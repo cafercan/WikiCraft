@@ -2440,6 +2440,183 @@ test('a long properties report has pages, says how many rows there are and is so
   await ctx.close()
 })
 
+test('a reader searches and filters a properties report, and an editor saves the filter for everyone', async ({ browser }) => {
+  const ctx = await browser.newContext({ storageState: ownerState })
+  const headers = { 'x-wikicraft': '1' }
+  const create = async (title: string, parentId?: string) => {
+    const r = await ctx.request.post('/api/pages', { headers, data: { spaceKey: 'PRODUCT', title, parentId, markdown: title } })
+    expect(r.status()).toBe(201)
+    return (await r.json()).id as string
+  }
+  const parent = await create('Orders to look through')
+  for (let i = 1; i <= 24; i++) {
+    const id = await create(i === 7 ? 'Örnek SIPARIŞ' : `Order ${String(i).padStart(2, '0')}`, parent)
+    const properties = [
+      { key: 'State', type: 'select', value: ['Open', 'Waiting', 'Closed'][i % 3] },
+      { key: 'Buyers', type: 'multiselect', value: i % 2 ? 'Ann' : 'Ann, Ben' },
+      { key: 'Due', type: 'date', value: `2027-03-${String(i).padStart(2, '0')}` },
+      { key: 'Price', type: 'number', value: i * 10 },
+      { key: 'Remark', type: 'text', value: i === 5 ? 'call first' : `note ${i}` },
+      ...(i <= 4 ? [{ key: 'Place', type: 'text', value: 'North' }] : []),
+      { key: 'Helpers', type: 'text', value: i % 4 ? 'Anna' : 'Ann, Zoe' },
+      { key: 'Version', type: 'text', value: i % 2 ? '1.1' : '1.10' },
+    ]
+    expect((await ctx.request.put(`/api/pages/${id}/properties`, { headers, data: { properties } })).ok()).toBe(true)
+  }
+  const views = JSON.stringify([{ name: 'List', headings: 'State, Buyers, Due, Price, Remark' }, { name: 'Board', group: 'State' }, { name: 'States', group: 'State', layout: 'table', headings: 'Buyers' }])
+  await ctx.request.put(`/api/pages/${parent}/content`, { headers, data: { content: { type: 'doc', content: [{ type: 'macro', attrs: { name: 'detailssummary', params: { parent: '@self', views } } }] } } })
+
+  const page = await ctx.newPage()
+  await page.goto(`/pages/${parent}`)
+  const report = page.locator('[data-macro="detailssummary"]')
+  const rows = report.locator('tr.table-row')
+  const footer = report.locator('.report-footer')
+  const filters = report.getByRole('group', { name: 'Filters' })
+  const search = report.getByLabel('Search this report')
+  await expect(rows).toHaveCount(24, { timeout: 20_000 })
+
+  // when the server didn't look at all pages, that is said even when nothing is found
+  const reports = '**/api/reports/properties?*'
+  await page.route(reports, async (route) => {
+    const response = await route.fetch()
+    await route.fulfill({ response, json: { ...(await response.json()), complete: false } })
+  })
+  await page.reload()
+  await search.fill('nothing has this')
+  await expect(rows).toHaveCount(0)
+  await expect(footer).toContainText('only the first 2000 pages were looked at')
+  await page.unroute(reports)
+  await page.reload()
+  await expect(rows).toHaveCount(24, { timeout: 20_000 })
+
+  // all words, in the titles and in the columns, without accents and the case of letters
+  await search.fill('siparis ornek')
+  await expect(rows).toHaveCount(1)
+  await expect(footer).toContainText('1 page · filtered from 24')
+  await search.fill('CALL')
+  await expect(rows).toHaveText([/Order 05/])
+  await search.fill('nothing like this')
+  await expect(report).toContainText('No page matches the search and the filters.')
+  await search.press('Escape')
+  await expect(rows).toHaveCount(24)
+
+  // values with the number of pages that have them, given the other filters
+  await filters.getByRole('button', { name: 'State' }).click()
+  const states = filters.getByRole('group', { name: 'Filter by State' })
+  await expect(states.locator('label')).toHaveText([/Closed.*8/, /Open.*8/, /Waiting.*8/])
+  await states.getByLabel('Open').check()
+  await expect(rows).toHaveCount(8)
+  await states.getByLabel('Waiting').check()
+  await expect(rows).toHaveCount(16)
+  await expect(filters.getByRole('button', { name: 'State: Open, Waiting' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await filters.getByRole('button', { name: 'Buyers' }).click()
+  const buyers = filters.getByRole('group', { name: 'Filter by Buyers' })
+  await expect(buyers.locator('label')).toHaveText([/Ann.*16/, /Ben.*8/])
+  await buyers.getByLabel('Ben').check()
+  await expect(rows).toHaveCount(8)
+  await page.keyboard.press('Escape')
+
+  // days in a range, and a property without a button of its own
+  await filters.getByRole('button', { name: 'Due' }).click()
+  await filters.getByLabel('From').fill('2027-03-10')
+  await expect(rows).toHaveCount(6)
+  await filters.getByLabel('To', { exact: true }).fill('2027-03-16')
+  await expect(rows).toHaveCount(3)
+  await filters.getByRole('button', { name: 'Clear' }).click()
+  await expect(rows).toHaveCount(24)
+  await filters.getByRole('button', { name: 'Filter', exact: true }).click()
+  await filters.getByRole('button', { name: 'Place' }).click()
+  await filters.getByRole('group', { name: 'Filter by Place' }).getByLabel('No value').check()
+  await expect(rows).toHaveCount(20)
+  await filters.getByRole('button', { name: 'Clear' }).click()
+  // numbers with a comma or a point, as in the properties themselves
+  await filters.getByRole('button', { name: 'Filter', exact: true }).click()
+  await filters.getByRole('button', { name: 'Price' }).click()
+  await filters.getByLabel('At least').pressSequentially('100,5')
+  await expect(rows).toHaveCount(14)
+  await filters.getByLabel('At most').pressSequentially('120.5')
+  await expect(rows).toHaveCount(2)
+  await filters.getByRole('button', { name: 'Clear' }).click()
+
+  // remembered for this reader and this view; nobody else sees it
+  await filters.getByRole('button', { name: 'State' }).click()
+  await states.getByLabel('Closed').check()
+  await page.reload()
+  await expect(rows).toHaveCount(8, { timeout: 20_000 })
+  await page.getByRole('button', { name: 'Done editing' }).click()
+  await expect(rows).toHaveCount(8)
+  await expect(filters.getByRole('button', { name: 'Save for everyone' })).toHaveCount(0)
+  await report.getByRole('tab', { name: 'States' }).click()
+  await expect(rows).toHaveCount(24)
+  // only the groups with a page are left
+  await search.fill('order 02')
+  await expect(report.locator('.table-group')).toHaveCount(1)
+  // a board keeps its columns, to move cards to
+  await report.getByRole('tab', { name: 'Board' }).click()
+  await expect(search).toHaveValue('')
+  await expect(report.locator('.props-board-card')).toHaveCount(24)
+  await search.fill('order 02')
+  await expect(report.locator('.props-board-card')).toHaveCount(1)
+  await expect(report.locator('.props-board-col')).toHaveCount(3)
+  await search.fill('nothing like this')
+  await expect(report.locator('.props-board-card')).toHaveCount(0)
+  await expect(report.locator('.props-board-col')).toHaveCount(3)
+  const other = await browser.newContext({ storageState: ownerState })
+  const second = await other.newPage()
+  await second.goto(`/pages/${parent}`)
+  await expect(second.locator('tr.table-row')).toHaveCount(24, { timeout: 20_000 })
+
+  // an editor makes it the filter of the view
+  await report.getByRole('tab', { name: 'List' }).click()
+  await page.getByRole('button', { name: 'Edit', exact: true }).first().click()
+  await expect(rows).toHaveCount(8)
+  await filters.getByRole('button', { name: /^State: Closed/ }).click()
+  await states.getByLabel('Open').check()
+  await page.keyboard.press('Escape')
+  await expect(rows).toHaveCount(16)
+  // a page added here is there, even if the filter does not fit it
+  await report.getByRole('button', { name: 'New page' }).click()
+  await report.getByLabel('Title of the new page').fill('Order 99')
+  await report.getByLabel('Title of the new page').press('Enter')
+  await expect(rows).toHaveCount(17)
+  await expect(page.locator('.ProseMirror-selectednode')).toHaveCount(0)
+  await filters.getByRole('button', { name: 'Save for everyone' }).click()
+  await expect(rows).toHaveCount(16)
+  await expect(filters.getByRole('button', { name: 'Clear' })).toHaveCount(0)
+  await expect.poll(async () => JSON.stringify((await (await ctx.request.get(`/api/pages/${parent}`)).json()).content), { timeout: 20_000 }).toContain('State = Closed | Open')
+  await second.reload()
+  await expect(second.locator('tr.table-row')).toHaveCount(16, { timeout: 20_000 })
+  await other.close()
+
+  // the filters stay when the view gets another name
+  await filters.getByRole('button', { name: 'Filter', exact: true }).click()
+  await filters.getByRole('button', { name: 'Version' }).click()
+  await filters.getByRole('group', { name: 'Filter by Version' }).getByText('1.1', { exact: true }).click()
+  await expect(rows).toHaveCount(8)
+  await report.getByRole('button', { name: 'View settings' }).click()
+  await report.getByLabel('Name of the view').fill('Orders')
+  await report.getByLabel('Name of the view').press('Enter')
+  await page.keyboard.press('Escape')
+  await expect(report.getByRole('tab', { name: 'Orders' })).toBeVisible()
+  await expect(rows).toHaveCount(8)
+  // conditions compare numbers as numbers, so this one would show the pages with 1.10 too
+  await filters.getByRole('button', { name: 'Save for everyone' }).click()
+  await expect(page.getByText('This filter can’t be saved')).toBeVisible()
+  await expect(rows).toHaveCount(8)
+  await filters.getByRole('button', { name: 'Clear' }).click()
+
+  // a name in a text is not a part of another name
+  await filters.getByRole('button', { name: 'Filter', exact: true }).click()
+  await filters.getByRole('button', { name: 'Helpers' }).click()
+  await filters.getByRole('group', { name: 'Filter by Helpers' }).getByText('Ann', { exact: true }).click()
+  await expect(rows).toHaveCount(4)
+  await filters.getByRole('button', { name: 'Save for everyone' }).click()
+  await expect(filters.getByRole('button', { name: 'Clear' })).toHaveCount(0)
+  await expect.poll(async () => JSON.stringify((await (await ctx.request.get(`/api/pages/${parent}`)).json()).content), { timeout: 20_000 }).toContain('Helpers = Ann')
+  await ctx.close()
+})
+
 test('a multi-select property takes several labels, and a board shows the page in the column of each', async ({ browser }) => {
   const ctx = await browser.newContext({ storageState: ownerState })
   const headers = { 'x-wikicraft': '1' }
