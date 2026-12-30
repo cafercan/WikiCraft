@@ -443,7 +443,7 @@ export function CellEditor({ cell, page, name, type, initial, suggestions, color
   )
 }
 
-function PropIcon({ type }: { type: PropertyType }) {
+export function PropIcon({ type }: { type: PropertyType }) {
   const Icon = typeInfo(type).icon
   return <Icon size={13} className="faint" />
 }

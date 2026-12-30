@@ -123,8 +123,18 @@ pub struct ReportPage {
     content: Value,
 }
 
+/// How many pages a report looks at.
+const LOOKED_AT: usize = 2000;
+
 /// Candidate pages (label / space filters in SQL), then permission filtering.
 async fn pages(state: &AppState, p: &Principal, q: &ReportQuery, require_labels: bool, max: i64, with_content: bool) -> ApiResult<Vec<ReportPage>> {
+    let (mut found, _) = candidates(state, p, q, require_labels, with_content).await?;
+    found.truncate(max as usize);
+    Ok(found)
+}
+
+/// The visible pages among the first `LOOKED_AT`, and whether these were all there are.
+async fn candidates(state: &AppState, p: &Principal, q: &ReportQuery, require_labels: bool, with_content: bool) -> ApiResult<(Vec<ReportPage>, bool)> {
     let ws = workspace_of(state, p).await?;
     // a query that reads as CQL decides alone; one that doesn't (an imported macro using parts
     // WikiCraft doesn't know) falls back to the labels and spaces taken from it
@@ -134,13 +144,13 @@ async fn pages(state: &AppState, p: &Principal, q: &ReportQuery, require_labels:
     };
     let (labels, spaces) = if cql_ids.is_some() { (vec![], vec![]) } else { (q.labels(), q.spaces()) };
     if require_labels && labels.is_empty() && cql_ids.is_none() {
-        return Ok(vec![]);
+        return Ok((vec![], true));
     }
     // only spaces the caller can see are queried at all (anonymous visitors of a private wiki
     // get nothing without touching pages)
     let visible_sp = visible_spaces(state, p).await?;
     if visible_sp.is_empty() {
-        return Ok(vec![]);
+        return Ok((vec![], true));
     }
     let space_ids: Vec<Uuid> = visible_sp.iter().map(|(s, _)| s.id).collect();
     let order = match q.sort.as_deref() {
@@ -148,7 +158,7 @@ async fn pages(state: &AppState, p: &Principal, q: &ReportQuery, require_labels:
         Some("created") | Some("creation") => "p.created_at DESC",
         _ => "p.updated_at DESC",
     };
-    let rows = sqlx::query_as::<_, ReportPage>(sqlx::AssertSqlSafe(format!(
+    let mut rows = sqlx::query_as::<_, ReportPage>(sqlx::AssertSqlSafe(format!(
         "SELECT p.id, p.title, p.kind, p.icon, p.space_id, s.key AS space_key, s.name AS space_name, p.created_at, p.updated_at, u.name AS updated_by_name,
                 COALESCE((SELECT array_agg(l.name ORDER BY l.name) FROM labels l WHERE l.page_id = p.id), '{{}}') AS labels,
                 CASE WHEN $6 THEN p.content ELSE 'null'::jsonb END AS content
@@ -160,7 +170,8 @@ async fn pages(state: &AppState, p: &Principal, q: &ReportQuery, require_labels:
                      ELSE EXISTS (SELECT 1 FROM labels l WHERE l.page_id = p.id AND l.name = ANY($3)) END))
            AND ($7::uuid[] IS NULL OR p.id = ANY($7))
            AND ($8::uuid IS NULL OR p.parent_id = $8)
-         ORDER BY {order} LIMIT 2000"
+         ORDER BY {order} LIMIT {}",
+        LOOKED_AT + 1
     )))
     .bind(ws)
     .bind(&spaces)
@@ -172,10 +183,12 @@ async fn pages(state: &AppState, p: &Principal, q: &ReportQuery, require_labels:
     .bind(q.parent)
     .fetch_all(&state.db)
     .await?;
+    let complete = rows.len() <= LOOKED_AT;
+    rows.truncate(LOOKED_AT);
     let pairs: Vec<(Uuid, Uuid)> = rows.iter().map(|r| (r.id, r.space_id)).collect();
     let visible = filter_visible(state, p, &visible_sp, &pairs).await?;
     let archived = crate::authz::archived_among(state, &rows.iter().map(|r| r.id).collect::<Vec<_>>()).await?;
-    Ok(rows.into_iter().filter(|r| visible.contains(&r.id) && !archived.contains(&r.id)).take(max as usize).collect())
+    Ok((rows.into_iter().filter(|r| visible.contains(&r.id) && !archived.contains(&r.id)).collect(), complete))
 }
 
 /// `GET /api/reports/pages?labels=&spaces=&operator=&sort=&max=` (contentbylabel, recently-updated)
@@ -211,21 +224,29 @@ pub fn properties(doc: &Node) -> Vec<(String, String)> {
 /// the ones in its properties table) and its typed page properties.
 type PropertyRow = (ReportPage, Vec<(String, String)>, Vec<Property>);
 
+/// The rows of a properties report, at most as many as asked for.
+#[derive(Default)]
+struct PropertyRows {
+    rows: Vec<PropertyRow>,
+    /// how many there are without that limit
+    total: usize,
+    /// false: there are more pages than a report looks at
+    complete: bool,
+}
+
 /// Pages of a properties report: by label (Confluence's report needs one) or, with
 /// `where` conditions, spaces or a parent page, any page that has properties.
-async fn property_rows(state: &AppState, p: &Principal, q: &ReportQuery) -> ApiResult<Vec<PropertyRow>> {
+async fn property_rows(state: &AppState, p: &Principal, q: &ReportQuery) -> ApiResult<PropertyRows> {
     let conds = q.filter.as_deref().map(page_props::parse_conditions).unwrap_or_default();
     let by_label = !q.labels().is_empty();
     if !by_label && conds.is_empty() && q.spaces().is_empty() && q.parent.is_none() {
-        return Ok(vec![]);
+        return Ok(PropertyRows { complete: true, ..Default::default() });
     }
-    let max = q.max(100);
-    // filtering happens after loading, so load more candidates
-    let candidates = if conds.is_empty() && by_label { max } else { 2000 };
-    let rows = pages(state, p, q, false, candidates, true).await?;
+    let max = q.max.unwrap_or(100).clamp(1, LOOKED_AT as i64) as usize;
+    let (rows, complete) = candidates(state, p, q, false, true).await?;
     let ids: Vec<Uuid> = rows.iter().map(|r| r.id).collect();
     let mut typed_by_page = page_props::load_many(state, p, &ids).await?;
-    let mut out = Vec::new();
+    let mut out = PropertyRows { complete, ..Default::default() };
     for r in rows {
         let typed = typed_by_page.remove(&r.id).unwrap_or_default();
         // the live document is newer than the stored content
@@ -242,9 +263,9 @@ async fn property_rows(state: &AppState, p: &Principal, q: &ReportQuery) -> ApiR
         if (!by_label && props.is_empty()) || !page_props::matches(&props, &typed, &conds) {
             continue;
         }
-        out.push((r, props, typed));
-        if out.len() >= max as usize {
-            break;
+        out.total += 1;
+        if out.rows.len() < max {
+            out.rows.push((r, props, typed));
         }
     }
     Ok(out)
@@ -355,7 +376,7 @@ pub async fn properties_report(State(state): State<AppState>, MaybeUser(user): M
     let mut columns: Vec<String> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
     let mut out = Vec::new();
-    let rows = property_rows(&state, &p, &q).await?;
+    let PropertyRows { rows, total, complete } = property_rows(&state, &p, &q).await?;
     let editable = crate::authz::editable_among(&state, &p, &rows.iter().map(|(r, ..)| (r.id, r.space_id)).collect::<Vec<_>>()).await?;
     for (r, props, typed) in rows {
         for (k, _) in &props {
@@ -367,7 +388,7 @@ pub async fn properties_report(State(state): State<AppState>, MaybeUser(user): M
         let values: serde_json::Map<String, Value> = typed.into_iter().map(|t| (t.key.clone(), json!(t))).collect();
         out.push(json!({ "canEdit": editable.contains(&r.id), "page": r, "properties": map, "values": values }));
     }
-    Ok(Json(json!({ "columns": columns, "rows": out })))
+    Ok(Json(json!({ "columns": columns, "rows": out, "total": total, "complete": complete })))
 }
 
 #[derive(Serialize, sqlx::FromRow)]
@@ -703,15 +724,15 @@ pub async fn snapshot(
                 labels: Some(labels.join(",")),
                 spaces: Some(spaces.join(",")),
                 sort: Some("title".into()),
-                // as many as on the page: a board and a report with several views show more
-                max: Some(num(&["pageSize", "max", "maxResults"], if get("group").or(get("views")).is_some() { 500 } else { 100 })),
+                // all of them: `pageSize` is how many the page shows at a time
+                max: Some(num(&["max", "maxResults"], LOOKED_AT as i64)),
                 filter,
                 parent,
                 ..Default::default()
             };
             let mut columns: Vec<String> = Vec::new();
             let mut table = Vec::new();
-            for (r, props, typed) in property_rows(state, p, &q).await? {
+            for (r, props, typed) in property_rows(state, p, &q).await?.rows {
                 for (k, _) in &props {
                     if !columns.iter().any(|c| c.eq_ignore_ascii_case(k)) {
                         columns.push(k.clone());

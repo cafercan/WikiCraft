@@ -169,6 +169,12 @@ and in which order, filters (*is*, *contains*, and `<`, `>`, `≤`, `≥` for nu
 sort order, and whether it lists the whole space, only the pages directly below this page, or the
 pages with certain labels.
 
+A long **table** has pages: below it you see how many rows there are, and pick how many to show at a time
+(remembered in your browser). Click the head of a column to sort by it, again for the other direction, and a
+third time for the order that the view has; this changes the table for you only. A group of a table and a column
+of a board show their first 50 pages, and more with *Show more*. Print-outs and exports have all of them.
+A report looks at up to 2000 pages, and says so if there are more.
+
 As a **board**, the report has a column for each value of a property, such as *Status*. Drag a
 card to another column, or use its **…** menu, to give the page that value; this is only offered
 for pages you may edit. A property that holds several values (a multi-select, files, several persons, or text like `Ann,

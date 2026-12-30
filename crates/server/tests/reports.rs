@@ -80,6 +80,9 @@ async fn report_macros_respect_labels_spaces_and_permissions() {
     let apollo = rows.iter().find(|x| x["page"]["title"] == "Apollo").unwrap();
     assert_eq!(apollo["properties"]["Owner"], "Ann");
     assert_eq!(apollo["properties"]["Status"], "Green");
+    // a limit cuts the rows, but the total says how many there are (that the reader can see)
+    let (_, r) = app.get(&member, "/reports/properties?labels=project&max=1").await;
+    assert_eq!((r["rows"].as_array().unwrap().len(), &r["total"]), (1, &json!(2)));
     let (_, r) = app.get(&member, "/reports/properties").await;
     assert_eq!(r["rows"].as_array().unwrap().len(), 0, "a properties report needs a label");
 
@@ -273,6 +276,7 @@ async fn typed_page_properties_panel_search_and_reports() {
     let (_, r) = app.get(&member, &format!("/reports/properties?parent={home}")).await;
     let below: Vec<&str> = r["rows"].as_array().unwrap().iter().map(|x| x["page"]["title"].as_str().unwrap()).collect();
     assert_eq!(below, ["Cygnus"]);
+    assert_eq!((&r["total"], &r["complete"]), (&json!(1), &json!(true)));
 
     // a restricted page below it is left out for people who can't see it, and rows say who may
     // edit their page: not people whom an edit restriction leaves out, or with a lower role
@@ -320,6 +324,8 @@ async fn typed_page_properties_panel_search_and_reports() {
         (json!({"parent": "@self", "sortBy": "effort"}), ["Eridanus", "Draco", "Cygnus"]),
         (json!({"parent": "@self", "sortBy": "Effort", "reverseSort": "true"}), ["Draco", "Eridanus", "Cygnus"]),
         (json!({"parent": "@self"}), ["Cygnus", "Draco", "Eridanus"]),
+        // the page shows one row at a time, a file has them all
+        (json!({"parent": "@self", "pageSize": "1"}), ["Cygnus", "Draco", "Eridanus"]),
     ] {
         let (st, r) = app.put(&owner, &format!("/pages/{home}/content"), report(params)).await;
         assert_eq!(st, 200, "{r}");
