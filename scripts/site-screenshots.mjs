@@ -219,6 +219,35 @@ async function seed() {
     p(v2 ? 'Sales may offer up to 15 percent on three-year contracts; anything more needs approval from finance.' : 'Sales may offer up to 10 percent on two-year contracts.'),
   )
   ids.pricing = await page('PRODUCT', 'Pricing', pricing(false))
+  ids.projects = await page('PRODUCT', 'Projects', doc(
+    p('What we work on this quarter. Every row is a page with its plan and notes.'),
+    macro('detailssummary', {
+      parent: '@self',
+      views: JSON.stringify([
+        { name: 'By status', headings: 'Status, Lead, Area, Due, Budget', group: 'Status', layout: 'table', totals: 'due:max, budget:sum' },
+        { name: 'Board', headings: 'Lead, Area, Due', group: 'Status' },
+        { name: 'All projects', headings: 'Status, Lead, Area, Due, Budget' },
+      ]),
+    }),
+  ))
+  for (const [title, state, lead, area, due, budget] of [
+    ['Guest access', 'In progress', priya, 'Platform', '2027-02-12', 18000],
+    ['Mobile checkout', 'In progress', mia, 'Payments', '2027-03-05', 32500],
+    ['New search page', 'In progress', ben, 'Catalog', '2027-03-19', 12400],
+    ['Invoices as PDF', 'Planned', jonas, 'Payments', '2027-04-09', 9800],
+    ['Partner portal', 'Planned', sara, 'Platform', '2027-04-30', 41000],
+  ]) {
+    await page('PRODUCT', title, doc(p('Goal, plan and notes.')), {
+      parentId: ids.projects,
+      properties: [
+        { key: 'Status', type: 'select', value: state },
+        { key: 'Lead', type: 'user', value: lead.id },
+        { key: 'Area', type: 'select', value: area },
+        { key: 'Due', type: 'date', value: due },
+        { key: 'Budget', type: 'number', value: budget },
+      ],
+    })
+  }
   await put(`/pages/${ids.pricing}/content`, { content: pricing(true) })
   ids.offsite = await page('PEOPLE', 'Team offsite 2027', doc(
     p('Three days in the mountains with the whole company. Everything we need to plan, in one place.'),
@@ -285,6 +314,7 @@ async function lookup() {
   ids.offsite = await find('PEOPLE', 'Team offsite 2027')
   ids.roadmap = await find('PRODUCT', 'Roadmap 2027')
   ids.pricing = await find('PRODUCT', 'Pricing')
+  ids.projects = await find('PRODUCT', 'Projects')
   ids.spec = await find('PRODUCT', 'Spec: guest access')
   ids.inline = (await call('GET', `/pages/${ids.spec}/comments`)).find((c) => c.inline)
   // search needs the index to catch up
@@ -307,6 +337,7 @@ async function context(browser, { user = OWNER, theme = 'light', width = 1440, h
     isMobile: mobile,
     hasTouch: mobile,
     colorScheme: theme === 'dark' ? 'dark' : 'light',
+    locale: 'en-US',
     reducedMotion: 'reduce',
   })
   await ctx.addInitScript((t) => {
@@ -425,10 +456,10 @@ const SHOTS = {
   async report(browser) {
     const ctx = await context(browser)
     const pg = await ctx.newPage()
-    await pg.goto(`/pages/${ids.runbookIndex}`)
-    await pg.locator('.live-macro').first().getByText('Database failover').waitFor({ timeout: 20_000 })
+    await pg.goto(`/pages/${ids.projects}`)
+    await pg.locator('.live-macro').first().getByText('Partner portal').waitFor({ timeout: 20_000 })
     await settle(pg)
-    await shot(pg, 'report', { clip: { x: 420, y: 140, width: 880, height: 500 } })
+    await shot(pg, 'report', { clip: { x: 420, y: 140, width: 880, height: 740 } })
     await ctx.close()
   },
   async slash(browser) {
