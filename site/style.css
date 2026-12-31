@@ -222,19 +222,13 @@ section.alt { background: var(--bg-soft); border-top: 1px solid var(--border); b
 .shot-card p { color: var(--text-soft); font-size: 15px; margin-top: 8px; }
 
 /* moving in */
-.flow { list-style: none; margin: 0; padding: 0; counter-reset: flow; display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
-.flow li { counter-increment: flow; background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius); padding: 24px; }
-.flow li::before { content: counter(flow); display: grid; place-items: center; width: 32px; height: 32px; margin-bottom: 16px; border-radius: 50%; background: var(--accent-soft); color: var(--accent-text); font-weight: 700; font-size: 14px; }
+.flow { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
+.flow li { background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius); padding: 24px; }
 .flow b { font-size: 18px; font-weight: 650; }
 .flow p { color: var(--text-soft); font-size: 15px; margin-top: 6px; }
-@media (max-width: 760px) {
-  .flow { gap: 12px; }
-  .flow li { display: grid; grid-template-columns: 32px 1fr; gap: 14px; padding: 16px; }
-  .flow li::before { margin: 0; }
-}
 .move { margin-top: 40px; text-align: center; }
-.move .checks { grid-template-columns: repeat(2, 1fr); gap: 12px 40px; margin: 0 0 36px; text-align: left; }
-@media (max-width: 760px) { .flow, .move .checks { grid-template-columns: 1fr; } }
+.move p { max-width: 680px; margin: 0 auto 28px; color: var(--text-soft); }
+@media (max-width: 760px) { .flow { grid-template-columns: 1fr; } }
 .more { margin-top: 32px; text-align: center; font-weight: 600; }
 .more a { display: inline-flex; align-items: center; gap: 8px; }
 
