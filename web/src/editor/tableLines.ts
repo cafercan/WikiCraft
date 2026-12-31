@@ -61,11 +61,30 @@ export function isApart({ axis, index, count, map }: Line): boolean {
 
 const isHeader = ({ axis, map, table, index }: Line) => (axis === 'row' ? rowIsHeader(map, table, index) : columnIsHeader(map, table, index))
 
-/** Headers stay where they are, and merged cells together. */
-export function canMove(line: Line, by: 1 | -1): boolean {
-  const other = { ...line, index: line.index + by }
-  return other.index >= 0 && other.index < line.count && isApart(line) && isApart(other) && isHeader(line) === isHeader(other)
+/** The places a line can be moved to, as the number of lines before it (`index` and `index + 1` are
+ *  where it is now). Merged cells stay together, and the headers at the start of the table before the
+ *  other lines. */
+export function places(line: Line): number[] {
+  if (!isApart(line)) return []
+  const { axis, index, count, map } = line
+  const [step, by, n] = axis === 'row' ? [1, map.width, map.width] : [map.width, 1, map.height]
+  let heads = 0
+  while (heads < count && isHeader({ ...line, index: heads })) heads++
+  const all: number[] = []
+  for (let to = 0; to <= count; to++) {
+    // (a header from further down doesn't become one of those at the start, nor does the next one when
+    // the line between them leaves)
+    if (index < heads ? to > heads : to < heads || (to === heads && to !== index && isHeader(line)) || (index === heads && to > index + 1 && isHeader({ ...line, index: index + 1 }))) continue
+    let free = true
+    for (let i = 0; free && to > 0 && to < count && i < n; i++) free = map.map[to * by + i * step] !== map.map[(to - 1) * by + i * step]
+    if (free) all.push(to)
+  }
+  return all
 }
+
+const beside = (line: Line, by: 1 | -1) => (by < 0 ? line.index - 1 : line.index + 2)
+
+export const canMove = (line: Line, by: 1 | -1) => places(line).includes(beside(line, by))
 
 const rowPos = ({ table, pos }: Line, row: number) => {
   let at = pos + 1
@@ -89,22 +108,28 @@ function select(tr: Transaction, { axis, pos }: Line, index: number) {
   return tr.setSelection(TextSelection.near(tr.doc.resolve(pos + 1 + cell + 1)))
 }
 
-export function moveLine(tr: Transaction, line: Line, by: 1 | -1) {
-  if (!canMove(line, by)) return
-  const first = Math.min(line.index, line.index + by)
-  if (line.axis === 'row') {
-    const [a, b] = [line.table.child(first), line.table.child(first + 1)]
-    const at = rowPos(line, first)
-    tr.replaceWith(at, at + a.nodeSize + b.nodeSize, [b, a])
+/** Moves the line to one of its `places`. */
+export function placeLine(tr: Transaction, line: Line, to: number) {
+  const { axis, index, map, table, pos } = line
+  if (to === index || to === index + 1 || !places(line).includes(to)) return
+  if (axis === 'row') {
+    const [from, until] = to < index ? [to, index] : [index, to - 1]
+    const rows = Array.from({ length: until - from + 1 }, (_, i) => table.child(from + i))
+    if (to < index) rows.unshift(rows.pop()!)
+    else rows.push(rows.shift()!)
+    tr.replaceWith(rowPos(line, from), rowPos(line, until + 1), rows)
   } else {
-    const next = new Map([...ownCells(line, first + 1)].map((c) => [c.row, c.cell]))
-    for (const { row, at, cell } of ownCells(line, first)) {
-      const other = next.get(row)
-      if (other) tr.replaceWith(at, at + cell.nodeSize + other.nodeSize, [other, cell])
+    for (const { row, at, cell } of ownCells(line, index)) {
+      const goal = pos + 1 + map.positionAt(row, to, table)
+      // the cells of this row that it passes
+      const passed = tr.doc.slice(Math.min(goal, at + cell.nodeSize), Math.max(goal, at)).content
+      if (passed.size) tr.replaceWith(Math.min(goal, at), Math.max(goal, at + cell.nodeSize), goal < at ? passed.addToStart(cell) : passed.addToEnd(cell))
     }
   }
-  select(tr, line, line.index + by)
+  select(tr, line, to < index ? to : to - 1)
 }
+
+export const moveLine = (tr: Transaction, line: Line, by: 1 | -1) => placeLine(tr, line, beside(line, by))
 
 /** Is there a place for a new line: not before the header, nor where all cells are merged with those
  *  of the next line. */

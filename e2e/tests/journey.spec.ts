@@ -2474,6 +2474,127 @@ test('a row and a column of a table have a menu: insert, move, duplicate, clear,
   await ctx.close()
 })
 
+test('a row and a column of a table are dragged to another place', async ({ browser }) => {
+  const ctx = await browser.newContext({ storageState: ownerState })
+  const page = await ctx.newPage()
+  await page.setViewportSize({ width: 1280, height: 900 })
+  const cell = (t: string, type = 'tableCell', attrs = {}) => ({ type, attrs, content: [{ type: 'paragraph', content: [{ type: 'text', text: t }] }] })
+  const row = (...content: object[]) => ({ type: 'tableRow', content })
+  const add = async (title: string, content: object[]) => {
+    const r = await ctx.request.post('/api/pages', { headers: { 'x-wikicraft': '1' }, data: { spaceKey: 'PRODUCT', title, content: { type: 'doc', content: [{ type: 'table', content }] } } })
+    expect(r.status()).toBe(201)
+    return (await r.json()).id as string
+  }
+  const editor = page.locator('.ProseMirror[contenteditable="true"]')
+  const table = () => editor.locator('table').first().evaluate((t) => [...(t as HTMLTableElement).rows].map((r) => [...r.cells].map((c) => c.querySelector('p')!.textContent).join('|')))
+  const open = async (id: string, text: string) => {
+    await page.goto(`/pages/${id}`)
+    await expect(editor.getByText(text, { exact: true })).toBeVisible()
+    await page.waitForTimeout(500) // (the page has just been opened)
+  }
+  const drop = page.locator('.table-line-drop')
+  /** Takes the handle of the row or column of `at` to the start or end of the one of `to`. */
+  const drag = async (axis: 'row' | 'column', at: string, to: string, end: boolean) => {
+    await editor.getByText(at, { exact: true }).hover()
+    const handle = page.locator(`.table-handle[data-axis="${axis}"]`)
+    const from = (await handle.boundingBox())!
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2, { steps: 20 })
+    await page.mouse.down()
+    const goal = (await editor.locator('td, th').filter({ hasText: new RegExp(`^${to}$`) }).boundingBox())!
+    const [x, y] = axis === 'row' ? [from.x + 40, goal.y + (end ? goal.height - 3 : 3)] : [goal.x + (end ? goal.width - 3 : 3), from.y + 40]
+    await page.mouse.move(x, y, { steps: 15 })
+    await page.waitForTimeout(100)
+  }
+  const id = await add('Packing', [
+    row(cell('What', 'tableHeader'), cell('Who', 'tableHeader'), cell('Room', 'tableHeader')),
+    row(cell('Lamps'), cell('Ann'), cell('A')),
+    row(cell('Books'), cell('Ben'), cell('B')),
+    row(cell('Chairs'), cell('Eve'), cell('C')),
+    row(cell('Plants'), cell('Max'), cell('D')),
+  ])
+  await open(id, 'Lamps')
+  const start = ['What|Who|Room', 'Lamps|Ann|A', 'Books|Ben|B', 'Chairs|Eve|C', 'Plants|Max|D']
+
+  await drag('row', 'Ann', 'Chairs', true)
+  // the line is where the row will be
+  const at = (await drop.boundingBox())!
+  const chairs = (await editor.locator('tr').filter({ hasText: 'Chairs' }).boundingBox())!
+  expect(Math.abs(at.y + at.height / 2 - chairs.y - chairs.height)).toBeLessThan(3)
+  await page.mouse.up()
+  await expect(drop).toHaveCount(0)
+  await expect.poll(table).toEqual([start[0], start[2], start[3], start[1], start[4]])
+  // no menu after dragging, but still one after a click
+  await expect(page.getByRole('group', { name: 'Row menu' })).toHaveCount(0)
+  await page.keyboard.press('ControlOrMeta+z')
+  await expect.poll(table).toEqual(start)
+  await editor.getByText('Lamps', { exact: true }).hover()
+  await page.getByRole('button', { name: 'Row menu' }).click()
+  await expect(page.getByRole('group', { name: 'Row menu' })).toBeVisible()
+  await page.keyboard.press('Escape')
+
+  // nothing goes above the header: the nearest place is below it
+  await page.waitForTimeout(600)
+  await drag('row', 'Plants', 'What', false)
+  await page.mouse.up()
+  await expect.poll(table).toEqual([start[0], start[4], start[1], start[2], start[3]])
+
+  // the header itself has nowhere to go
+  await drag('row', 'What', 'Books', true)
+  await expect(drop).toHaveCount(0)
+  await expect(page.locator('.table-handle[data-axis="row"]')).toHaveCSS('cursor', 'not-allowed')
+  await page.mouse.up()
+
+  // Esc leaves the row where it is
+  await drag('row', 'Plants', 'Chairs', true)
+  await expect(drop).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(drop).toHaveCount(0)
+  await page.mouse.up()
+  await page.waitForTimeout(200)
+  expect(await table()).toEqual([start[0], start[4], start[1], start[2], start[3]])
+
+  await drag('column', 'Room', 'What', false)
+  await expect(drop).toBeVisible()
+  await page.mouse.up()
+  await expect.poll(table).toEqual(['Room|What|Who', 'D|Plants|Max', 'A|Lamps|Ann', 'B|Books|Ben', 'C|Chairs|Eve'])
+  await expect.poll(async () => JSON.stringify((await (await ctx.request.get(`/api/pages/${id}`)).json()).content).replace(/.*?"text":"(.*?)"/g, '$1 '), { timeout: 15_000 }).toMatch(/^Room What Who D Plants/)
+
+  // merged cells stay together: the row goes beside them, never between
+  const merged = await add('Merged rows', [
+    row(cell('Tall', 'tableCell', { rowspan: 2 }), cell('a')),
+    row(cell('b')),
+    row(cell('c'), cell('d')),
+  ])
+  await open(merged, 'Tall')
+  await drag('row', 'c', 'a', true)
+  // (nearer to the place between the two)
+  const a = (await editor.locator('td').filter({ hasText: /^a$/ }).boundingBox())!
+  await page.mouse.move(700, a.y + a.height - 8, { steps: 5 })
+  await page.waitForTimeout(100)
+  await page.mouse.up()
+  await expect.poll(table).toEqual(['c|d', 'Tall|a', 'b'])
+  await drag('row', 'b', 'c', false)
+  await expect(drop).toHaveCount(0)
+  await expect(page.locator('.table-handle[data-axis="row"]')).toHaveCSS('cursor', 'not-allowed')
+  await page.mouse.up()
+  expect(await table()).toEqual(['c|d', 'Tall|a', 'b'])
+
+  // a long table scrolls along
+  const long = await add('Long list', Array.from({ length: 60 }, (_, n) => row(cell(`line ${n}`), cell('x'))))
+  await open(long, 'line 3')
+  await editor.getByText('line 3', { exact: true }).hover()
+  await page.locator('.table-handle[data-axis="row"]').hover()
+  await page.mouse.down()
+  await page.mouse.move(600, 895, { steps: 10 })
+  await expect(editor.getByText('line 59', { exact: true })).toBeInViewport({ timeout: 15_000 })
+  const last = (await editor.getByText('line 59', { exact: true }).boundingBox())!
+  await page.mouse.move(600, last.y + last.height + 12, { steps: 5 })
+  await page.waitForTimeout(500)
+  await page.mouse.up()
+  await expect.poll(async () => (await table()).slice(-2)).toEqual(['line 59|x', 'line 3|x'])
+  await ctx.close()
+})
+
 test('a reader sorts a table by a column; the header stays in view', async ({ browser }) => {
   const ctx = await browser.newContext({ storageState: ownerState })
   const page = await ctx.newPage()
