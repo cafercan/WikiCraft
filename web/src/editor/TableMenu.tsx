@@ -5,6 +5,7 @@ import { ArrowDownAZ, ArrowDownToLine, ArrowDownZA, ArrowLeftToLine, ArrowRightT
 import { useState } from 'react'
 import { Fragment, type Node as PMNode } from '@tiptap/pm/model'
 import { setFixedColumns } from './FixedColumns'
+import { isHeader, lineAt, toggleHeader, type Axis } from './tableLines'
 
 /** The table around the cursor and the cursor's column, when the table has no merged cells. */
 function tableAt(editor: Editor): { node: PMNode; pos: number; col: number } | null {
@@ -18,6 +19,12 @@ function tableAt(editor: Editor): { node: PMNode; pos: number; col: number } | n
     return merged ? null : { node, pos: $from.before(d), col: $from.index(d + 1) }
   }
   return null
+}
+
+/** The first row or column of the table around the cursor. */
+function firstLine(editor: Editor, axis: Axis) {
+  const line = lineAt(editor.state.doc, editor.state.selection.from, axis)
+  return line && { ...line, index: 0 }
 }
 
 /** A number for values like "1,200", "12.5%", "$ 40", "CHF 1'000"; null for text. */
@@ -71,6 +78,10 @@ export function TableMenu({ editor }: { editor: Editor }) {
   const layout = useEditorState({ editor, selector: (ctx) => (ctx.editor.getAttributes('table').layout as string | null) ?? 'default' })
   const numbered = useEditorState({ editor, selector: (ctx) => !!ctx.editor.getAttributes('table').numbered })
   const fixedColumns = useEditorState({ editor, selector: (ctx) => !!ctx.editor.getAttributes('table').fixedColumns })
+  const headers = useEditorState({ editor, selector: ({ editor }) => {
+    const [row, column] = [firstLine(editor, 'row'), firstLine(editor, 'column')]
+    return { row: !!row && isHeader(row), column: !!column && isHeader(column) }
+  } })
   /** the table around the cursor (also with merged cells) */
   const tablePos = (): number | null => {
     const { $from } = editor.state.selection
@@ -87,6 +98,24 @@ export function TableMenu({ editor }: { editor: Editor }) {
   const b = (title: string, onClick: () => void, icon: React.ReactNode, danger = false, disabled = false) => (
     <button type="button" className={`icon-btn${danger ? ' danger' : ''}`} title={title} aria-label={title} disabled={disabled} onMouseDown={(e) => e.preventDefault()} onClick={onClick}>
       {icon}
+    </button>
+  )
+  const headerButton = (axis: Axis, title: string, label: string) => (
+    <button
+      type="button"
+      className={`icon-btn text-btn${headers[axis] ? ' active' : ''}`}
+      title={title}
+      aria-pressed={headers[axis]}
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={() => {
+        const line = firstLine(editor, axis)
+        const { tr } = editor.state
+        if (line) toggleHeader(tr, line)
+        if (tr.docChanged) editor.view.dispatch(tr)
+        editor.view.focus()
+      }}
+    >
+      {label}
     </button>
   )
   return (
@@ -110,8 +139,8 @@ export function TableMenu({ editor }: { editor: Editor }) {
         {b(_t('Insert column right'), run((c) => c.addColumnAfter()), <ArrowRightToLine size={15} />)}
         {b(_t('Delete column'), run((c) => c.deleteColumn()), <Columns3 size={15} />, true)}
         <span className="sep" />
-        <button type="button" className={`icon-btn text-btn${editor.isActive('tableHeader') ? ' active' : ''}`} title={_t('Header row')} onMouseDown={(e) => e.preventDefault()} onClick={run((c) => c.toggleHeaderRow())}>{_t('Header row')}</button>
-        <button type="button" className="icon-btn text-btn" title={_t('Header column')} onMouseDown={(e) => e.preventDefault()} onClick={run((c) => c.toggleHeaderColumn())}>{_t('Header col')}</button>
+        {headerButton('row', _t('Header row'), _t('Header row'))}
+        {headerButton('column', _t('Header column'), _t('Header col'))}
         <span className="sep" />
         {b(_t('Sort rows by this column, A to Z / smallest first'), () => sortTable(editor, 1), <ArrowDownAZ size={15} />, false, !tableAt(editor))}
         {b(_t('Sort rows by this column, Z to A / largest first'), () => sortTable(editor, -1), <ArrowDownZA size={15} />, false, !tableAt(editor))}

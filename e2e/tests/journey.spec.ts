@@ -2364,7 +2364,7 @@ test('a row and a column of a table have a menu: insert, move, duplicate, clear,
   }
   expect(await can('Row', 'b')).toEqual(['Delete row'])
   expect(await can('Row', 'Wide')).toEqual(['Move down', 'Duplicate row', 'Clear contents', 'Delete row'])
-  expect(await can('Column', 'c')).toEqual(['Delete column'])
+  expect(await can('Column', 'c')).toEqual(['Header column', 'Delete column'])
   await choose('Row', 'c', 'Move up')
   await expect.poll(table).toEqual(['Tall|a', 'b', 'c|d', 'Wide'])
   await choose('Row', 'b', 'Delete row')
@@ -2470,6 +2470,102 @@ test('a row and a column of a table have a menu: insert, move, duplicate, clear,
   await read.getByText('Tall').hover()
   await page.waitForTimeout(300)
   await expect(page.locator('.table-handle')).toHaveCount(0)
+  expect(errors).toEqual([])
+  await ctx.close()
+})
+
+test('the first row and column of a table become headers and ordinary again', async ({ browser }) => {
+  const ctx = await browser.newContext({ storageState: ownerState })
+  const page = await ctx.newPage()
+  await page.setViewportSize({ width: 1280, height: 1000 })
+  const errors: string[] = []
+  page.on('pageerror', (e) => errors.push(e.message))
+  const cell = (t: string, type = 'tableCell', attrs = {}) => ({ type, attrs, content: [{ type: 'paragraph', content: [{ type: 'text', text: t }] }] })
+  const row = (...content: object[]) => ({ type: 'tableRow', content })
+  const add = async (title: string, content: object[]) => {
+    const r = await ctx.request.post('/api/pages', { headers: { 'x-wikicraft': '1' }, data: { spaceKey: 'PRODUCT', title, content: { type: 'doc', content: [{ type: 'table', content }] } } })
+    expect(r.status()).toBe(201)
+    return (await r.json()).id as string
+  }
+  const id = await add('Opening hours', [
+    row(cell('Day', 'tableHeader'), cell('From', 'tableHeader'), cell('To', 'tableHeader')),
+    row(cell('Monday'), cell('nine'), cell('five', 'tableCell', { background: '#dcfce7' })),
+    row(cell('Friday'), cell('ten'), cell('four')),
+  ])
+  await page.goto(`/pages/${id}`)
+  const editor = page.locator('.ProseMirror[contenteditable="true"]')
+  await expect(editor.getByText('Monday')).toBeVisible()
+  // H for each header cell
+  const kinds = () => editor.locator('table').first().evaluate((t) => [...(t as HTMLTableElement).rows].map((r) => [...r.cells].map((c) => (c.tagName === 'TH' ? 'H' : '.')).join('')).join(' '))
+  const open = async (line: 'Row' | 'Column', at: string) => {
+    await page.mouse.move(0, 0)
+    await editor.getByText(at, { exact: true }).hover()
+    await page.getByRole('button', { name: `${line} menu` }).click()
+    return page.getByRole('group', { name: `${line} menu` })
+  }
+  const toggle = async (line: 'Row' | 'Column', at: string, on: boolean) => {
+    const entry = (await open(line, at)).getByRole('button', { name: `Header ${line.toLowerCase()}`, exact: true })
+    await expect(entry).toHaveAttribute('aria-pressed', String(on))
+    await entry.click()
+  }
+  const bar = (name: string) => page.locator('.table-menu').getByRole('button', { name, exact: true })
+
+  // the toolbar shows what is on wherever in the table the cursor is
+  await editor.getByText('ten').click()
+  await expect(bar('Header row')).toHaveAttribute('aria-pressed', 'true')
+  await expect(bar('Header col')).toHaveAttribute('aria-pressed', 'false')
+  await toggle('Row', 'From', true)
+  await expect.poll(kinds).toBe('... ... ...')
+  await expect(bar('Header row')).toHaveAttribute('aria-pressed', 'false')
+  // the cursor stayed in its cell
+  await page.keyboard.press('End')
+  await page.keyboard.type('ish')
+  await expect(editor.getByText('tenish')).toBeVisible()
+  await toggle('Row', 'From', false)
+  await expect.poll(kinds).toBe('HHH ... ...')
+  // with both, the corner stays a header until neither is on
+  await toggle('Column', 'Monday', false)
+  await expect.poll(kinds).toBe('HHH H.. H..')
+  await toggle('Row', 'To', true)
+  await expect.poll(kinds).toBe('H.. H.. H..')
+  await bar('Header row').click()
+  await expect.poll(kinds).toBe('HHH H.. H..')
+  await expect(bar('Header col')).toHaveAttribute('aria-pressed', 'true')
+  await page.waitForTimeout(700) // (what is changed right after each other is undone together)
+  await bar('Header col').click()
+  await expect.poll(kinds).toBe('HHH ... ...')
+  await page.keyboard.press('ControlOrMeta+z')
+  await expect.poll(kinds).toBe('HHH H.. H..')
+  // texts and colours are the same as before
+  await expect(editor.locator('td, th')).toHaveText([/Day/, /From/, /To/, /Monday/, /nine/, /five/, /Friday/, /tenish/, /four/])
+  await expect(editor.locator('td[data-background]')).toHaveCount(1)
+  // only the first row and column have the entry
+  for (const [line, at] of [['Row', 'Monday'], ['Column', 'nine']] as const) {
+    const menu = await open(line, at)
+    await expect(menu.getByRole('button', { name: /^Delete/ })).toBeVisible()
+    await expect(menu.getByRole('button', { name: /^Header/ })).toHaveCount(0)
+    await page.keyboard.press('Escape')
+  }
+
+  // the page doesn't scroll to a cursor that is far away
+  await page.goto(`/pages/${await add('Long list', [row(cell('Name', 'tableHeader'), cell('Place', 'tableHeader')), ...Array.from({ length: 60 }, (_, n) => row(cell(`entry ${n}`), cell('x')))])}`)
+  await editor.getByText('entry 55', { exact: true }).click()
+  await page.locator('.main').evaluate((m) => m.scrollTo(0, 0))
+  await page.waitForTimeout(500)
+  await toggle('Row', 'Place', true)
+  await expect.poll(async () => (await kinds()).slice(0, 5)).toBe('.. ..')
+  await page.waitForTimeout(300)
+  expect(await page.locator('.main').evaluate((m) => m.scrollTop)).toBe(0)
+
+  // a table of a single row, and one whose first row is one merged cell beside a header column
+  await page.goto(`/pages/${await add('One row', [row(cell('left', 'tableHeader'), cell('right', 'tableHeader'))])}`)
+  await expect(editor.getByText('left')).toBeVisible()
+  await toggle('Row', 'left', true)
+  await expect.poll(kinds).toBe('..')
+  await page.goto(`/pages/${await add('Merged title', [row(cell('title', 'tableHeader', { colspan: 2 })), row(cell('name', 'tableHeader'), cell('value'))])}`)
+  await expect(editor.getByText('title')).toBeVisible()
+  await toggle('Row', 'title', true)
+  await expect.poll(kinds).toBe('. H.')
   expect(errors).toEqual([])
   await ctx.close()
 })

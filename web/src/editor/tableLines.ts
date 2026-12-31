@@ -2,7 +2,7 @@
 
 import { TextSelection, type Transaction } from '@tiptap/pm/state'
 import type { Node as PMNode, NodeType } from '@tiptap/pm/model'
-import { TableMap, addColumn, columnIsHeader, removeColumn, rowIsHeader } from '@tiptap/pm/tables'
+import { TableMap, addColumn, removeColumn, rowIsHeader } from '@tiptap/pm/tables'
 import { blockPos } from './BlockIds'
 import { copyOf } from './BlockMenu'
 
@@ -59,7 +59,37 @@ export function isApart({ axis, index, count, map }: Line): boolean {
   return true
 }
 
-const isHeader = ({ axis, map, table, index }: Line) => (axis === 'row' ? rowIsHeader(map, table, index) : columnIsHeader(map, table, index))
+/** (`columnIsHeader` of prosemirror-tables looks for each cell from the start of the table, which is
+ *  too slow to do on every key in a long one.) */
+export function isHeader({ axis, map, table, index }: Line): boolean {
+  if (axis === 'row') return rowIsHeader(map, table, index)
+  let start = 0
+  for (let row = 0; row < map.height; row++) {
+    const at = map.map[row * map.width + index] - start - 1
+    // (before the row: merged with the cell above, which has been looked at)
+    if (at >= 0 && table.child(row).nodeAt(at)?.type !== table.type.schema.nodes.tableHeader) return false
+    start += table.child(row).nodeSize
+  }
+  return true
+}
+
+/** Makes the first row or column a header, or an ordinary one again. The corner stays a header as long
+ *  as the other of the two is one. */
+export function toggleHeader(tr: Transaction, line: Line) {
+  const { axis, table, pos } = line
+  if (line.index) return
+  const { tableCell, tableHeader } = table.type.schema.nodes
+  const own = cellsOf(line)
+  let cells = own
+  const on = isHeader(line)
+  if (on) {
+    const other = cellsOf({ ...line, axis: axis === 'row' ? 'column' : 'row' })
+    const rest = other.filter((at) => !own.includes(at))
+    // (where every cell belongs to both, they still have to change)
+    if (rest.length && rest.every((at) => table.nodeAt(at)!.type === tableHeader) && own.some((at) => !other.includes(at))) cells = own.filter((at) => !other.includes(at))
+  }
+  for (const at of cells) tr.setNodeMarkup(pos + 1 + at, on ? tableCell : tableHeader, table.nodeAt(at)!.attrs)
+}
 
 /** The places a line can be moved to, as the number of lines before it (`index` and `index + 1` are
  *  where it is now). Merged cells stay together, and the headers at the start of the table before the

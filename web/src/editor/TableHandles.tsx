@@ -2,11 +2,11 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { Editor } from '@tiptap/react'
 import type { Transaction } from '@tiptap/pm/state'
-import { ArrowDown, ArrowDownToLine, ArrowLeft, ArrowLeftToLine, ArrowRight, ArrowRightToLine, ArrowUp, ArrowUpToLine, Copy, Eraser, MoreHorizontal, MoreVertical, Trash2, type LucideIcon } from 'lucide-react'
+import { ArrowDown, ArrowDownToLine, ArrowLeft, ArrowLeftToLine, ArrowRight, ArrowRightToLine, ArrowUp, ArrowUpToLine, Check, Copy, Eraser, MoreHorizontal, MoreVertical, PanelLeft, PanelRight, PanelTop, Trash2, type LucideIcon } from 'lucide-react'
 import { t } from '../i18n'
 import { useFloatingMenu } from '../components/floatingMenu'
 import { BLOCK_ID_ATTR } from './BlockIds'
-import { canInsert, canMove, clearLine, deleteLine, duplicateLine, insertLine, isApart, lineAt, lineOf, moveLine, placeLine, places, type Axis, type Line } from './tableLines'
+import { canInsert, canMove, clearLine, deleteLine, duplicateLine, insertLine, isApart, isHeader, lineAt, lineOf, moveLine, placeLine, places, toggleHeader, type Axis, type Line } from './tableLines'
 
 /** The id of the first block in the table cell at `el`, or null outside the tables of this editor. */
 function cellBlock(editor: Editor, el: Element | null): string | null {
@@ -122,9 +122,9 @@ const SLACK = 5
 /** The handle of a row (at the start of it) or a column (at its top): a click opens its menu, and
  *  dragging moves the row or column. */
 function Handle({ editor, axis, blockId, onOpen }: { editor: Editor; axis: Axis; blockId: string; onOpen: (open: boolean) => void }) {
-  const { button, menu, place, setPlace, open, style } = useFloatingMenu(240, 270)
-  const [rect, setRect] = useState<{ left: number; top: number; width: number; height: number; before: number; under: boolean; away?: boolean; rtl: boolean } | null>(null)
   const line = lineOf(editor.state.doc, blockId, axis)
+  const { button, menu, place, setPlace, open, style } = useFloatingMenu(240, line?.index === 0 ? 312 : 270)
+  const [rect, setRect] = useState<{ left: number; top: number; width: number; height: number; before: number; under: boolean; away?: boolean; rtl: boolean } | null>(null)
   const layer = useRef<HTMLSpanElement>(null)
   // while dragging: where the line would go, if that is somewhere else
   const [drag, setDrag] = useState<{ to: number | null; at: number } | null>(null)
@@ -174,7 +174,8 @@ function Handle({ editor, axis, blockId, onOpen }: { editor: Editor; axis: Axis;
     if (now) {
       const { tr } = editor.state
       change(tr, now)
-      if (tr.docChanged) editor.view.dispatch(tr.scrollIntoView())
+      // (the cursor can be far away when it isn't put into the line)
+      if (tr.docChanged) editor.view.dispatch(tr.selectionSet ? tr.scrollIntoView() : tr)
     }
     editor.view.focus()
   }
@@ -274,8 +275,10 @@ function Handle({ editor, axis, blockId, onOpen }: { editor: Editor; axis: Axis;
   const name = row ? t('Row menu') : t('Column menu')
   const Dots = row ? MoreVertical : MoreHorizontal
   const apart = !!line && isApart(line)
+  const header = !!line && line.index === 0 && isHeader(line)
   // in a table that is read from right to left, the first column is on the right
   const rtl = !!rect?.rtl
+  const Header = row ? PanelTop : rtl ? PanelRight : PanelLeft
   const [left, right] = rtl ? [1, -1] as const : [-1, 1] as const
   return (
     <>
@@ -305,6 +308,15 @@ function Handle({ editor, axis, blockId, onOpen }: { editor: Editor; axis: Axis;
       )}
       {place && line && createPortal(
         <div ref={menu} className="menu file-menu" role="group" aria-label={name} style={style} onClick={(e) => e.stopPropagation()}>
+          {line.index === 0 && (
+            <>
+              <button type="button" className="menu-item" aria-pressed={header} onClick={run(toggleHeader)}>
+                <Header size={15} aria-hidden="true" /> <span className="spacer">{row ? t('Header row') : t('Header column')}</span>
+                {header && <Check size={15} aria-hidden="true" />}
+              </button>
+              <div className="menu-sep" />
+            </>
+          )}
           {row ? (
             <>
               {item(t('Insert row above'), ArrowUpToLine, (tr, l) => insertLine(tr, l, false), canInsert(line, false))}

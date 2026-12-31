@@ -136,11 +136,13 @@ seven days without draft changes.
 Tables have a toolbar for rows, columns, header rows, merged cells, cell colours, sorting and the
 width (normal, wide, full).
 While you edit, the row and the column under the mouse each have a small **handle**, before the row
-and at the top of the column. A click on it opens a menu to insert a row or column beside it, move it
-by one, duplicate it, clear its contents or delete it. Drag the handle to move the row or column
-further: a line shows where it will go, and Esc leaves it where it was. The header row stays the first. Moving,
-duplicating and clearing are greyed out where they would tear merged cells apart. The handle right beside
-a text in a cell is for that text.
+and at the top of the column. A click on it opens a menu to insert a row or column beside it, move
+it by one, duplicate it, clear its contents or delete it. In the menu of the first row and of the
+first column, **Header row** and **Header column** turn the header on or off; a check mark shows
+that it is on. Drag the handle to move the row or column further: a line shows where it will go, and
+Esc leaves it where it was. The header row stays the first. Moving, duplicating and clearing are
+greyed out where they would tear merged cells apart. The handle right beside a text in a cell is for
+that text.
 To change a column's width while editing, drag the border on its right.
 A table fills the width of the page, so a column made narrower gives its space to the other
 columns. With **Fixed column widths** (the ↔ button in the table's toolbar) every column keeps its
