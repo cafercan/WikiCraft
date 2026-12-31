@@ -1,0 +1,160 @@
+# Builds a release from a version tag: the Docker image on ghcr.io and a draft release with the Linux
+# binaries (README → Releases). Pull requests that change how releases are built only build and try
+# them; nothing is published.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - scripts/release-notes.sh
+      - deploy/compose/docker-compose.release.yml
+      - Dockerfile
+      - .dockerignore
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: ghcr.io/ortic/wikicraft
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      date: ${{ steps.version.outputs.date }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: version
+        name: The version, which the tag, Cargo.toml and CHANGELOG.md agree on
+        run: |
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' Cargo.toml)
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "::error::The tag is $GITHUB_REF_NAME, but Cargo.toml has version $version"; exit 1; }
+            git merge-base --is-ancestor HEAD origin/master || { echo "::error::The tagged commit isn't on master"; exit 1; }
+          fi
+          scripts/release-notes.sh "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "date=$(TZ=UTC git show -s --date=format-local:%Y%m%d --format=%cd HEAD)" >> "$GITHUB_OUTPUT"
+
+  image:
+    needs: version
+    strategy:
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    env:
+      TAG: ${{ needs.version.outputs.version }}-${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: >-
+          docker build -t "$IMAGE:$TAG"
+          --build-arg WIKICRAFT_COMMIT=$(git rev-parse HEAD)
+          --build-arg WIKICRAFT_COMMIT_DATE=${{ needs.version.outputs.date }}
+          --label org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          --label org.opencontainers.image.version=${{ needs.version.outputs.version }}
+          --label org.opencontainers.image.revision=$(git rev-parse HEAD)
+          --label org.opencontainers.image.licenses="MIT OR Apache-2.0"
+          .
+      - name: Try it with the compose file of the release
+        run: |
+          mkdir try && cp deploy/compose/docker-compose.release.yml try/docker-compose.yml && cd try
+          printf 'WIKICRAFT_DB_PASSWORD=try\nWIKICRAFT_VERSION=%s\n' "$TAG" > .env
+          docker compose up -d --wait --wait-timeout 120 || { docker compose logs; exit 1; }
+          curl -fsS http://localhost:8787/api/health | tee /dev/stderr | grep -q '"version":"${{ needs.version.outputs.version }}"'
+          curl -fsS http://localhost:8787/ | grep -q '/assets/'
+          docker compose down -v
+      - name: Push
+        if: github.ref_type == 'tag'
+        run: |
+          echo '${{ secrets.GITHUB_TOKEN }}' | docker login ghcr.io -u '${{ github.actor }}' --password-stdin
+          docker push "$IMAGE:$TAG"
+
+  binary:
+    needs: version
+    strategy:
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-24.04 }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    env:
+      NAME: wikicraft-${{ needs.version.outputs.version }}-linux-${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build the web app, which becomes part of the binary
+        run: cd web && npm ci && npm run build
+      # on an old Debian, so that the binary runs on older systems too (glibc 2.31 and newer). Without
+      # SAML, which needs xmlsec1 of the system: the Docker image has it
+      - name: Build
+        run: >-
+          docker run --rm -v "$PWD:/src" -w /src
+          -e WIKICRAFT_COMMIT=$(git rev-parse HEAD)
+          -e WIKICRAFT_COMMIT_DATE=${{ needs.version.outputs.date }}
+          rust:1.96-bullseye cargo build --release --locked -p wikicraft
+      - name: Pack
+        run: |
+          mkdir "$NAME"
+          cp target/release/wikicraft LICENSE-MIT LICENSE-APACHE THIRD-PARTY-LICENSES.md crates/server/assets/fonts/OFL-NotoSans.txt "$NAME/"
+          tar -czf "$NAME.tar.gz" --owner=0 --group=0 "$NAME"
+      - name: Try it, away from the source
+        run: |
+          docker run -d --name db -p 127.0.0.1:55432:5432 -e POSTGRES_USER=wikicraft -e POSTGRES_PASSWORD=wikicraft -e POSTGRES_DB=wikicraft pgvector/pgvector:pg17
+          for _ in $(seq 30); do docker exec db pg_isready -h 127.0.0.1 -U wikicraft && break; sleep 1; done
+          tar -xzf "$NAME.tar.gz" -C "$RUNNER_TEMP" && cd "$RUNNER_TEMP/$NAME"
+          ./wikicraft --version | grep -F ' ${{ needs.version.outputs.version }}'
+          ./wikicraft serve &
+          for _ in $(seq 30); do curl -fsS http://127.0.0.1:8787/api/health && break; sleep 1; done
+          curl -fsS http://127.0.0.1:8787/ | grep -q '/assets/'
+          kill %1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.NAME }}
+          path: ${{ env.NAME }}.tar.gz
+          retention-days: 7
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: [version, image, binary]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: files
+          merge-multiple: true
+      - name: One image for both architectures
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u '${{ github.actor }}' --password-stdin
+          tags=(-t "$IMAGE:$VERSION")
+          # 0.2.0-rc.1 is only there by its own name
+          [[ $VERSION = *-* ]] || tags+=(-t "$IMAGE:${VERSION%.*}" -t "$IMAGE:latest")
+          docker buildx imagetools create "${tags[@]}" "$IMAGE:$VERSION-amd64" "$IMAGE:$VERSION-arm64"
+      - name: Draft of the release, to look at and publish by hand
+        run: |
+          cp deploy/compose/docker-compose.release.yml files/docker-compose.yml
+          (cd files && sha256sum *) > SHA256SUMS && mv SHA256SUMS files/
+          scripts/release-notes.sh "$VERSION" > notes.md
+          options=(--draft --verify-tag --title "WikiCraft $VERSION" --notes-file notes.md)
+          [[ $VERSION = *-* ]] && options+=(--prerelease)
+          gh release create "v$VERSION" "${options[@]}" files/*

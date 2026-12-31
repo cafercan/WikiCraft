@@ -10,10 +10,27 @@ WikiCraft is one program plus PostgreSQL (15 or newer).
 **Docker Compose** (simplest):
 
 ```bash
+curl -LO https://github.com/ortic/WikiCraft/releases/latest/download/docker-compose.yml
+echo "WIKICRAFT_DB_PASSWORD=$(openssl rand -hex 16)" > .env
 docker compose up -d          # WikiCraft on :8787 and PostgreSQL
 ```
 
-**Single binary**: release builds carry the web app inside them.
+This runs the released image, `ghcr.io/ortic/wikicraft`. `WIKICRAFT_VERSION=0.1.0` in `.env` stays with one
+version instead of the latest. The `docker-compose.yml` in the repository builds the image from source
+instead.
+
+Put further settings into a file `docker-compose.override.yml` beside it, which Docker Compose reads as
+well. Then `docker-compose.yml` can be replaced by the one of a newer release:
+
+```yaml
+services:
+  wikicraft:
+    environment:
+      WIKICRAFT_IMPORT_MAX_TOTAL_MB: 2048
+```
+
+**Single binary**: each [release](https://github.com/ortic/WikiCraft/releases) has one for Linux (x86-64
+and ARM), with the web app inside. SAML sign-in is only in the Docker image.
 
 ```bash
 export WIKICRAFT_DATABASE_URL=postgres://wikicraft:secret@db.internal:5432/wikicraft
@@ -219,12 +236,22 @@ CronJob, and copy the file off the machine:
 wikicraft backup /backups/wikicraft-$(date +%F).zip
 ```
 
+With Docker Compose, write it to the data volume and copy it out of the container:
+
+```sh
+docker compose exec wikicraft wikicraft backup /data/wikicraft.zip
+docker compose cp wikicraft:/data/wikicraft.zip wikicraft-$(date +%F).zip
+docker compose exec wikicraft rm /data/wikicraft.zip
+```
+
 **`wikicraft restore <file.zip>`** loads a backup into an **empty** database and the configured
 storage, then upgrades it to the running version (a backup from an older WikiCraft restores into
 a newer one; restore into the same PostgreSQL major version or a newer one). It also moves an
 installation: to another server, from local storage to S3 (restore with the S3 settings), or to
 a managed database. Afterwards start WikiCraft; the search index rebuilds itself. Semantic-search
-vectors come along when the new database has pgvector; otherwise they are computed again.
+vectors come along when the new database has pgvector; otherwise they are computed again. With Docker
+Compose, in a directory whose volumes don't exist yet, before the first `docker compose up`:
+`docker compose run --rm -v "$PWD:/backup" wikicraft restore /backup/wikicraft.zip`.
 
 **How much you can lose, and how long it takes** (RPO / RTO): with nightly backups you lose at
 most a day of work. For less, use PostgreSQL's own point-in-time recovery (continuous WAL
@@ -268,8 +295,17 @@ recorded in the audit log.
 
 ## Upgrades
 
-Stop the old version (or roll the deployment), start the new one. Migrations run automatically;
-take a database backup first. Live editors reconnect on their own.
+Read the [changelog](../CHANGELOG.md) and take a backup first. Then stop the old version (or roll the
+deployment) and start the new one; with Docker Compose and the released image that is
+`docker compose pull && docker compose up -d`. Migrations run automatically. Live editors reconnect on their
+own.
+
+A database that a newer version has used doesn't work with an older one: going back needs the backup.
+
+**From a build of your own to the released image**: the release must be at least as new as your build. In the
+directory you start WikiCraft from, replace `docker-compose.yml` with the one of the release and put the
+database password you have used so far into `.env` (`change-me` if you never set one). The volumes stay the
+same as long as the name of the directory does.
 
 ## Monitoring
 
