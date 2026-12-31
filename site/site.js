@@ -1,10 +1,22 @@
-// WikiCraft website: header shadow, install tabs, copy buttons, screenshot lightbox.
+// WikiCraft website: header shadow, phone menu, install tabs, copy buttons, screenshot lightbox.
 
 // a border under the header once the page scrolls
 const header = document.getElementById('top')
 const onScroll = () => header.classList.toggle('scrolled', window.scrollY > 8)
 addEventListener('scroll', onScroll, { passive: true })
 onScroll()
+
+// the menu on phones closes after a choice, a click elsewhere or Escape
+const menu = document.querySelector('.menu')
+document.addEventListener('click', (e) => {
+  if (menu.open && (e.target.closest('.menu a') || !menu.contains(e.target))) menu.open = false
+})
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && menu.open) {
+    menu.open = false
+    menu.querySelector('summary').focus()
+  }
+})
 
 // tabs (arrow keys move between them, as in the WAI-ARIA tabs pattern)
 const tabs = [...document.querySelectorAll('[role=tab]')]
