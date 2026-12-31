@@ -1,12 +1,12 @@
 # WikiCraft: notes for contributors and AI assistants
 
-Read README.md (Development, Tests, Architecture) first. This file lists what a change has to
+Read docs/development.md (building, tests, architecture) first. This file lists what a change has to
 include **before** it is opened as a pull request. Each point comes from a review finding.
 
 ## Before opening a PR: run what CI runs
 
 ```bash
-# backend: needs Postgres on 127.0.0.1:55432 (user/password/db "wikicraft", see README → Development)
+# backend: needs Postgres on 127.0.0.1:55432 (user/password/db "wikicraft", see docs/development.md)
 export CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
 cargo fmt --all                                   # CI runs --check: always format before committing
 cargo clippy --workspace --all-targets -- -D warnings
@@ -16,7 +16,7 @@ cargo test --workspace --no-fail-fast
 cd web && npm ci && npm run typecheck && npm run build
 node scripts/i18n.mjs extract && node scripts/i18n.mjs check de fr   # must report 100% for both
 
-# browser tests, when the change touches the UI (see README → Browser tests)
+# browser tests, when the change touches the UI (see docs/development.md → Browser tests)
 cd web && npm run build && cd ../e2e && npx playwright test
 ```
 

@@ -16,4 +16,4 @@ data:
   WIKICRAFT_LOG_FORMAT: "json"
   RUST_LOG: "info,tower_http=info,sqlx=warn"
   WIKICRAFT_MAX_UPLOAD_MB: "4096"
-  # optional SSO (see README): WIKICRAFT_OIDC_ISSUER / WIKICRAFT_OIDC_CLIENT_ID
+  # optional SSO (see docs/configuration.md): WIKICRAFT_OIDC_ISSUER / WIKICRAFT_OIDC_CLIENT_ID
