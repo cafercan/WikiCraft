@@ -132,7 +132,7 @@ pub struct Config {
     #[arg(long, env = "WIKICRAFT_MAIL_FROM", default_value = "WikiCraft <wikicraft@localhost>")]
     pub mail_from: String,
 
-    /// External sign-in providers as a JSON list (OIDC, GitHub, LDAP, SAML; see README).
+    /// External sign-in providers as a JSON list (OIDC, GitHub, LDAP, SAML; see docs/configuration.md).
     #[arg(long, env = "WIKICRAFT_AUTH_PROVIDERS", hide_env_values = true)]
     pub auth_providers: Option<String>,
 

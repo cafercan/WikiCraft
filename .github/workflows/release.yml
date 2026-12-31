@@ -1,5 +1,5 @@
 # Builds a release from a version tag: the Docker image on ghcr.io and a draft release with the Linux
-# binaries (README → Releases). Pull requests that change how releases are built only build and try
+# binaries (docs/development.md → Releases). Pull requests that change how releases are built only build and try
 # them; nothing is published.
 name: Release
 

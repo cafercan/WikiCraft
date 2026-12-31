@@ -1,7 +1,7 @@
 # WikiCraft admin guide
 
 For the people who install and run WikiCraft. The full list of settings is in the
-[README](../README.md#configuration); this guide explains how the pieces fit together.
+[configuration reference](configuration.md); this guide explains how the pieces fit together.
 
 ## Install
 
@@ -40,7 +40,7 @@ export WIKICRAFT_DATA_DIR=/var/lib/wikicraft
 ```
 
 **Kubernetes / several replicas**: see [`deploy/kubernetes`](../deploy/kubernetes) and
-*Deployment & scaling* in the README (S3 for attachments, `WIKICRAFT_SEARCH=postgres`,
+[Deployment and scaling](deployment.md) (S3 for attachments, `WIKICRAFT_SEARCH=postgres`,
 `WIKICRAFT_CLUSTER=postgres`; no sticky sessions needed).
 
 Database migrations run on startup (serialized by an advisory lock, so rolling updates are safe).
@@ -181,8 +181,9 @@ up when you tick *Show imported authors*; merge them into the right person with 
 Local passwords work out of the box (turn them off with `WIKICRAFT_DISABLE_PASSWORD_LOGIN=true`
 once SSO works). Add any number of providers through `WIKICRAFT_AUTH_PROVIDERS` (JSON, or a file
 via `WIKICRAFT_AUTH_PROVIDERS_FILE`): OpenID Connect (Microsoft Entra ID, Google, GitLab, Okta,
-Keycloak, Authentik, …), GitHub, LDAP / Active Directory and SAML 2.0. The README lists every
-option with examples.
+Keycloak, Authentik, …), GitHub, LDAP / Active Directory and SAML 2.0. The
+[configuration reference](configuration.md#sign-in-sso-ldap--active-directory-saml) lists every option
+with examples.
 
 Things worth deciding up front:
 
