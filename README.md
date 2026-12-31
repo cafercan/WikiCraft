@@ -68,8 +68,17 @@ docker compose up -d
 open http://localhost:8787                              # the first visit runs the setup wizard
 ```
 
-To update, make a backup, then `docker compose pull && docker compose up -d`. Each release also has Linux
-binaries; the [changelog](CHANGELOG.md) says what is new.
+To update, make a backup and copy it out of the container, then start the new version:
+
+```bash
+docker compose exec wikicraft wikicraft backup /data/wikicraft.zip
+docker compose cp wikicraft:/data/wikicraft.zip . && docker compose exec wikicraft rm /data/wikicraft.zip
+docker compose pull && docker compose up -d
+```
+
+The [changelog](CHANGELOG.md) says what is new. Further [settings](#configuration) go into a file
+`docker-compose.override.yml`, so that `docker-compose.yml` can be replaced by a newer one (the
+[admin guide](docs/admin-guide.md#install) has an example). Each release also has Linux binaries.
 
 Or build the current state from source, in a clone of this repository:
 

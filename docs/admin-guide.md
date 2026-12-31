@@ -19,6 +19,16 @@ This runs the released image, `ghcr.io/ortic/wikicraft`. `WIKICRAFT_VERSION=0.1.
 version instead of the latest. The `docker-compose.yml` in the repository builds the image from source
 instead.
 
+Put further settings into a file `docker-compose.override.yml` beside it, which Docker Compose reads as
+well. Then `docker-compose.yml` can be replaced by the one of a newer release:
+
+```yaml
+services:
+  wikicraft:
+    environment:
+      WIKICRAFT_IMPORT_MAX_TOTAL_MB: 2048
+```
+
 **Single binary**: each [release](https://github.com/ortic/WikiCraft/releases) has one for Linux (x86-64
 and ARM), with the web app inside. SAML sign-in is only in the Docker image.
 
@@ -226,12 +236,22 @@ CronJob, and copy the file off the machine:
 wikicraft backup /backups/wikicraft-$(date +%F).zip
 ```
 
+With Docker Compose, write it to the data volume and copy it out of the container:
+
+```sh
+docker compose exec wikicraft wikicraft backup /data/wikicraft.zip
+docker compose cp wikicraft:/data/wikicraft.zip wikicraft-$(date +%F).zip
+docker compose exec wikicraft rm /data/wikicraft.zip
+```
+
 **`wikicraft restore <file.zip>`** loads a backup into an **empty** database and the configured
 storage, then upgrades it to the running version (a backup from an older WikiCraft restores into
 a newer one; restore into the same PostgreSQL major version or a newer one). It also moves an
 installation: to another server, from local storage to S3 (restore with the S3 settings), or to
 a managed database. Afterwards start WikiCraft; the search index rebuilds itself. Semantic-search
-vectors come along when the new database has pgvector; otherwise they are computed again.
+vectors come along when the new database has pgvector; otherwise they are computed again. With Docker
+Compose, in a directory whose volumes don't exist yet, before the first `docker compose up`:
+`docker compose run --rm -v "$PWD:/backup" wikicraft restore /backup/wikicraft.zip`.
 
 **How much you can lose, and how long it takes** (RPO / RTO): with nightly backups you lose at
 most a day of work. For less, use PostgreSQL's own point-in-time recovery (continuous WAL
