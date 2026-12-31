@@ -2226,6 +2226,254 @@ test('a table gets numbered rows from its toolbar', async ({ browser }) => {
   await ctx.close()
 })
 
+test('a row and a column of a table have a menu: insert, move, duplicate, clear, delete', async ({ browser }) => {
+  const ctx = await browser.newContext({ storageState: ownerState })
+  const page = await ctx.newPage()
+  await page.setViewportSize({ width: 1280, height: 1000 })
+  const errors: string[] = []
+  page.on('pageerror', (e) => errors.push(e.message))
+  const text = (t: string) => ({ type: 'paragraph', content: [{ type: 'text', text: t }] })
+  const cell = (t: string, type = 'tableCell', attrs = {}) => ({ type, attrs, content: [text(t)] })
+  const row = (...content: object[]) => ({ type: 'tableRow', content })
+  const add = async (title: string, content: object[]) => {
+    const r = await ctx.request.post('/api/pages', { headers: { 'x-wikicraft': '1' }, data: { spaceKey: 'PRODUCT', title, content: { type: 'doc', content } } })
+    expect(r.status()).toBe(201)
+    return (await r.json()).id as string
+  }
+  const id = await add('Shopping list', [text('Before'), { type: 'table', content: [
+    row(cell('Item', 'tableHeader'), cell('Shop', 'tableHeader'), cell('Price', 'tableHeader')),
+    row(cell('Bread'), cell('Baker'), cell('3')),
+    row(cell('Milk'), { type: 'tableCell', content: [text('Dairy'), text('or market')] }, cell('2', 'tableCell', { background: '#dcfce7' })),
+    row(cell('Soap'), cell('Market'), cell('5')),
+  ] }])
+  await page.goto(`/pages/${id}`)
+  const editor = page.locator('.ProseMirror[contenteditable="true"]')
+  await expect(editor.getByText('Bread')).toBeVisible()
+  // each row as its texts, without the names at other people's cursors, headers in capitals
+  const table = () => editor.locator('table').first().evaluate((t) => [...(t as HTMLTableElement).rows].map((r) => [...r.cells].map((c) => [...c.querySelectorAll('p')].map((p) => [...p.childNodes].filter((n) => !(n as Element).className?.includes('caret')).map((n) => n.textContent).join('')).join(' ').replace(/\u2060/g, '').trim()).map((x, i) => (r.cells[i].tagName === 'TH' ? x.toUpperCase() : x)).join('|')))
+  const choose = async (line: 'Row' | 'Column', at: string, item: string) => {
+    await page.mouse.move(0, 0)
+    await editor.getByText(at, { exact: true }).first().hover()
+    await page.getByRole('button', { name: `${line} menu` }).click()
+    await page.getByRole('group', { name: `${line} menu` }).getByRole('button', { name: item, exact: true }).click()
+    await expect(page.getByRole('group', { name: `${line} menu` })).toHaveCount(0)
+  }
+  const start = ['ITEM|SHOP|PRICE', 'Bread|Baker|3', 'Milk|Dairy or market|2', 'Soap|Market|5']
+
+  // the grip right beside a text is for that text, also in a cell
+  await editor.getByText('Bread').hover()
+  await page.getByRole('button', { name: 'Block menu' }).click()
+  await page.getByRole('menu', { name: 'Block menu' }).getByRole('menuitem', { name: 'Duplicate' }).click()
+  await expect.poll(async () => (await table())[1]).toBe('Bread Bread|Baker|3')
+  await page.keyboard.press('ControlOrMeta+z')
+  await expect.poll(table).toEqual(start)
+  // the handles are never over each other or over the text
+  const clear = async (texts: string[]) => { for (const at of texts) {
+    await page.mouse.move(0, 0)
+    await editor.getByText(at, { exact: true }).hover()
+    await expect(page.locator('.table-handle')).toHaveCount(2)
+    await page.waitForTimeout(200)
+    const boxes = [...(await page.locator('.table-handle').all()), page.locator('.drag-grip'), editor.getByText(at, { exact: true })]
+    const [row, column, grip, words] = await Promise.all(boxes.map(async (b) => (await b.boundingBox())!))
+    const apart = (a: typeof row, b: typeof row) => a.x + a.width <= b.x + 1 || b.x + b.width <= a.x + 1 || a.y + a.height <= b.y + 1 || b.y + b.height <= a.y + 1
+    expect([at, apart(row, column), apart(row, grip), apart(column, grip), apart(row, words)]).toEqual([at, true, true, true, true])
+  } }
+  await clear(['Item', 'Bread', 'Milk', 'Dairy', 'or market', 'Soap', 'Price'])
+  // nor beside a cell with several texts at the start of a row
+  const long = await add('Notes in a table', [{ type: 'table', content: [
+    row(cell('Note', 'tableHeader'), cell('Who', 'tableHeader')),
+    row({ type: 'tableCell', content: [text('first'), text('second'), text('third')] }, cell('Ann')),
+    row({ type: 'tableCell', content: [text('upper'), text('lower')] }, cell('Ben')),
+  ] }])
+  await page.goto(`/pages/${long}`)
+  await clear(['Note', 'first', 'second', 'third', 'upper', 'lower', 'Ann'])
+  await page.goto(`/pages/${id}`)
+  await expect(editor.getByText('Bread')).toBeVisible()
+  // the row's handle is there on the way to it, past the grip and over the margin
+  for (const at of ['Bread', 'or market']) {
+    await editor.getByText(at, { exact: true }).hover()
+    const handle = page.getByRole('button', { name: 'Row menu' })
+    await page.waitForTimeout(500) // (the page has just been opened)
+    const to = (await handle.boundingBox())!
+    await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 40 })
+    await page.mouse.down()
+    await page.mouse.up()
+    await expect(page.getByRole('group', { name: 'Row menu' })).toBeVisible()
+    await page.keyboard.press('Escape')
+  }
+
+  await page.waitForTimeout(600) // undo takes back what was done within half a second together
+  await choose('Row', 'Milk', 'Duplicate row')
+  await expect.poll(table).toEqual(['ITEM|SHOP|PRICE', 'Bread|Baker|3', 'Milk|Dairy or market|2', 'Milk|Dairy or market|2', 'Soap|Market|5'])
+  expect(await editor.locator('td[style*="background"]').count()).toBe(2)
+  const ids = await editor.locator('table p').evaluateAll((ps) => ps.map((p) => p.getAttribute('data-blockid')))
+  expect(new Set(ids).size).toBe(ids.length)
+  // the cursor is in the copy
+  await page.keyboard.type('Oat ')
+  await expect.poll(table).toEqual(['ITEM|SHOP|PRICE', 'Bread|Baker|3', 'Milk|Dairy or market|2', 'Oat Milk|Dairy or market|2', 'Soap|Market|5'])
+  await choose('Row', 'Oat Milk', 'Move up')
+  await choose('Row', 'Bread', 'Move down')
+  await expect.poll(table).toEqual(['ITEM|SHOP|PRICE', 'Oat Milk|Dairy or market|2', 'Bread|Baker|3', 'Milk|Dairy or market|2', 'Soap|Market|5'])
+  await choose('Row', 'Bread', 'Clear contents')
+  await choose('Row', 'Oat Milk', 'Delete row')
+  await choose('Row', 'Soap', 'Insert row above')
+  await expect.poll(table).toEqual(['ITEM|SHOP|PRICE', '||', 'Milk|Dairy or market|2', '||', 'Soap|Market|5'])
+
+  // a copy of the header is an ordinary row, and the header stays the first
+  await choose('Row', 'Shop', 'Duplicate row')
+  await expect.poll(async () => (await table()).slice(0, 2)).toEqual(['ITEM|SHOP|PRICE', 'Item|Shop|Price'])
+  await choose('Row', 'Shop', 'Insert row below')
+  await expect.poll(async () => (await table()).slice(0, 3)).toEqual(['ITEM|SHOP|PRICE', '||', 'Item|Shop|Price'])
+  await page.mouse.move(0, 0)
+  await editor.locator('th').first().hover()
+  await page.getByRole('button', { name: 'Row menu' }).click()
+  const menu = page.getByRole('group', { name: 'Row menu' })
+  await expect(menu.getByRole('button', { name: 'Insert row above' })).toBeDisabled()
+  await expect(menu.getByRole('button', { name: 'Move up' })).toBeDisabled()
+  await expect(menu.getByRole('button', { name: 'Move down' })).toBeDisabled()
+  await expect(page.locator('.table-line-mark')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(menu).toHaveCount(0)
+
+  // columns
+  await choose('Column', 'Milk', 'Move to the right')
+  await choose('Column', 'Dairy', 'Duplicate column')
+  await expect.poll(async () => (await table()).filter((r) => /shop|milk/i.test(r))).toEqual(['SHOP|SHOP|ITEM|PRICE', 'Shop|Shop|Item|Price', 'Dairy or market|Dairy or market|Milk|2'])
+  await choose('Column', 'Milk', 'Move to the left')
+  await choose('Column', 'Dairy', 'Delete column')
+  await choose('Column', 'Dairy', 'Clear contents')
+  await choose('Column', 'Milk', 'Insert column right')
+  await expect.poll(async () => (await table()).filter((r) => /item|milk/i.test(r))).toEqual(['ITEM|||PRICE', 'Item|||Price', 'Milk|||2'])
+  await expect.poll(async () => JSON.stringify((await (await ctx.request.get(`/api/pages/${id}`)).json()).content), { timeout: 15_000 }).toContain('Milk')
+
+  // merged cells stay together
+  const merged = await add('Merged cells', [{ type: 'table', content: [
+    row(cell('Tall', 'tableCell', { rowspan: 2 }), cell('a')),
+    row(cell('b')),
+    row(cell('Wide', 'tableCell', { colspan: 2 })),
+    row(cell('c'), cell('d')),
+  ] }])
+  await page.goto(`/pages/${merged}`)
+  const can = async (line: 'Row' | 'Column', at: string) => {
+    await page.mouse.move(0, 0)
+    await editor.getByText(at, { exact: true }).hover()
+    await page.getByRole('button', { name: `${line} menu` }).click()
+    const names = await page.getByRole('group', { name: `${line} menu` }).locator('button:enabled').allInnerTexts()
+    await page.keyboard.press('Escape')
+    return names.map((n) => n.trim()).filter((n) => !n.startsWith('Insert'))
+  }
+  expect(await can('Row', 'b')).toEqual(['Delete row'])
+  expect(await can('Row', 'Wide')).toEqual(['Move down', 'Duplicate row', 'Clear contents', 'Delete row'])
+  expect(await can('Column', 'c')).toEqual(['Delete column'])
+  await choose('Row', 'c', 'Move up')
+  await expect.poll(table).toEqual(['Tall|a', 'b', 'c|d', 'Wide'])
+  await choose('Row', 'b', 'Delete row')
+  await expect.poll(table).toEqual(['Tall|a', 'c|d', 'Wide'])
+
+  // a cell that goes on below stays when its first row is deleted
+  const below = await add('Cells over rows and columns', [{ type: 'table', content: [
+    row(cell('A', 'tableCell', { colspan: 2, rowspan: 2 }), cell('B')),
+    row(cell('C', 'tableCell', { rowspan: 2 })),
+    row(cell('D'), cell('E')),
+    row(cell('F'), cell('G'), cell('H')),
+  ] }])
+  await page.goto(`/pages/${below}`)
+  await choose('Row', 'C', 'Delete row')
+  await expect.poll(table).toEqual(['A|B', 'D|E|C', 'F|G|H'])
+
+  // beside merged cells the handle of the row and column under the mouse stays on the way to it
+  const wide = await add('Grouped', [{ type: 'table', content: [
+    row(cell('Group', 'tableHeader'), cell('Both', 'tableHeader', { colspan: 2 })),
+    row(cell('Fruit', 'tableCell', { rowspan: 2 }), cell('apple'), cell('red')),
+    row(cell('pear'), cell('green')),
+  ] }])
+  await page.goto(`/pages/${wide}`)
+  await expect(editor.getByText('pear')).toBeVisible()
+  await page.waitForTimeout(500)
+  const walk = async (line: 'Row' | 'Column', at: string, item: string) => {
+    await editor.getByText(at, { exact: true }).hover()
+    await page.waitForTimeout(200)
+    const to = (await page.getByRole('button', { name: `${line} menu` }).boundingBox())!
+    await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 40 })
+    await page.mouse.down()
+    await page.mouse.up()
+    await page.getByRole('group', { name: `${line} menu` }).getByRole('button', { name: item }).click()
+  }
+  await walk('Row', 'pear', 'Delete row')
+  await expect.poll(table).toEqual(['GROUP|BOTH', 'Fruit|apple|red'])
+  await walk('Column', 'red', 'Delete column')
+  await expect.poll(table).toEqual(['GROUP|BOTH', 'Fruit|apple'])
+  await page.goto(`/pages/${merged}`)
+  await expect(editor.getByText('Wide')).toBeVisible()
+
+  // the menu stays with its row when somebody else adds one above
+  const other = await ctx.newPage()
+  await other.goto(`/pages/${merged}`)
+  const theirs = other.locator('.ProseMirror[contenteditable="true"]')
+  await expect(theirs.getByText('Wide')).toBeVisible()
+  await page.mouse.move(0, 0)
+  await editor.getByText('Wide').hover()
+  await page.getByRole('button', { name: 'Row menu' }).click()
+  await theirs.getByText('Wide').hover()
+  await other.getByRole('button', { name: 'Row menu' }).click()
+  await other.getByRole('group', { name: 'Row menu' }).getByRole('button', { name: 'Insert row above' }).click()
+  await expect.poll(table).toEqual(['Tall|a', 'c|d', '|', 'Wide'])
+  // and beside it
+  await expect.poll(async () => {
+    const [m, h] = await Promise.all([page.getByRole('group', { name: 'Row menu' }).boundingBox(), page.getByRole('button', { name: 'Row menu' }).boundingBox()])
+    return Math.abs(m!.y - h!.y - h!.height)
+  }).toBeLessThan(8)
+  await page.getByRole('group', { name: 'Row menu' }).getByRole('button', { name: 'Clear contents' }).click()
+  await expect.poll(table).toEqual(['Tall|a', 'c|d', '|', ''])
+  await other.close()
+  // in a low window the whole menu can be reached
+  await page.setViewportSize({ width: 900, height: 330 })
+  await page.mouse.move(0, 0)
+  await editor.getByText('Tall').hover()
+  await page.getByRole('button', { name: 'Row menu' }).click()
+  const low = (await page.getByRole('group', { name: 'Row menu' }).boundingBox())!
+  expect(low.y).toBeGreaterThanOrEqual(0)
+  expect(low.y + low.height).toBeLessThanOrEqual(330)
+  await page.keyboard.press('Escape')
+  await page.setViewportSize({ width: 1280, height: 1000 })
+
+  // they go when the mouse leaves the table, also to its right
+  await editor.getByText('Tall').hover()
+  await expect(page.locator('.table-handle')).toHaveCount(2)
+  const box = (await editor.locator('table').boundingBox())!
+  await page.mouse.move(box.x + box.width + 12, box.y + 20)
+  await expect(page.locator('.table-handle')).toHaveCount(0)
+
+  // a row that is scrolled under the head of the page takes its handle with it
+  const tall = await add('Many rows', [{ type: 'table', content: Array.from({ length: 60 }, (_, n) => row(cell(`line ${n}`), cell('x'))) }])
+  await page.goto(`/pages/${tall}`)
+  await expect(editor.getByText('line 5', { exact: true })).toBeVisible()
+  await page.waitForTimeout(500)
+  await editor.getByText('line 5', { exact: true }).hover()
+  const mark = page.locator('.table-handle[data-axis="row"]')
+  await mark.click()
+  const top = await page.locator('.main').evaluate((m) => m.getBoundingClientRect().top + parseFloat(getComputedStyle(m.querySelector('.editor-root')!).getPropertyValue('--sticky-top')))
+  const middle = async () => editor.getByText('line 5', { exact: true }).evaluate((p) => { const b = p.closest('tr')!.getBoundingClientRect(); return (b.top + b.bottom) / 2 })
+  const scrollTo = async (y: number) => page.locator('.main').evaluate((m, by) => m.scrollBy(0, by), await middle() - y)
+  await scrollTo(top + 10)
+  await expect(mark).toBeVisible()
+  await scrollTo(top - 10)
+  await expect(mark).toBeHidden()
+  await page.keyboard.press('Escape')
+
+  // whoever only reads the page has no handles
+  await expect.poll(async () => JSON.stringify((await (await ctx.request.get(`/api/pages/${merged}`)).json()).content), { timeout: 15_000 }).not.toContain('Wide')
+  await page.goto(`/pages/${merged}`)
+  await expect(editor).toBeVisible()
+  await page.getByRole('button', { name: 'Done editing' }).click()
+  const read = page.locator('.ProseMirror[contenteditable="false"]')
+  await read.getByText('Tall').hover()
+  await page.waitForTimeout(300)
+  await expect(page.locator('.table-handle')).toHaveCount(0)
+  expect(errors).toEqual([])
+  await ctx.close()
+})
+
 test('a reader sorts a table by a column; the header stays in view', async ({ browser }) => {
   const ctx = await browser.newContext({ storageState: ownerState })
   const page = await ctx.newPage()

@@ -43,9 +43,13 @@ export function useFloatingMenu(width: number, height: number, form = false) {
     }
   }, [open])
   const rtl = document.documentElement.dir === 'rtl'
+  // above the button only when there is more room, and never higher than that room
+  const [above, below] = place ? [place.top - 12, window.innerHeight - place.bottom - 12] : [0, 0]
+  const up = below < height && above > below
   const style = place ? {
     left: Math.max(8, Math.min(rtl ? place.right - width : place.left, window.innerWidth - width - 8)),
-    ...(place.bottom > window.innerHeight - height ? { bottom: window.innerHeight - place.top + 4 } : { top: place.bottom + 4 }),
+    ...(Math.max(above, below) < height && { maxHeight: up ? above : below, overflowY: 'auto' as const }),
+    ...(up ? { bottom: window.innerHeight - place.top + 4 } : { top: place.bottom + 4 }),
   } : undefined
   return { button, menu, place, setPlace, open, style }
 }

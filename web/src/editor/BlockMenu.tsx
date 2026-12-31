@@ -137,12 +137,8 @@ export function turnInto(editor: Editor, at: number, kind: Kind) {
   editor.view.dispatch(tr.scrollIntoView())
 }
 
-/** A copy of the block below it. The copy gets ids of its own, links lead to the first one, and
- *  comments stay there. */
-export function duplicateBlock(editor: Editor, at: number) {
-  const pos = targetPos(editor.state.doc, at)
-  const node = editor.state.doc.nodeAt(pos)
-  if (!node) return
+/** A copy of a node: it gets ids of its own, links lead to the first one, and comments stay there. */
+export function copyOf(node: PMNode): PMNode {
   type Json = { attrs?: Record<string, unknown>; marks?: { type: string }[]; content?: Json[] }
   const fresh = (n: Json): Json => ({
     ...n,
@@ -150,8 +146,14 @@ export function duplicateBlock(editor: Editor, at: number) {
     ...(n.marks && { marks: n.marks.filter((m) => m.type !== 'comment') }),
     ...(n.content && { content: n.content.map(fresh) }),
   })
-  const copy = editor.schema.nodeFromJSON(fresh(node.toJSON() as Json))
-  editor.view.dispatch(editor.state.tr.insert(pos + node.nodeSize, copy))
+  return node.type.schema.nodeFromJSON(fresh(node.toJSON() as Json))
+}
+
+/** A copy of the block below it. */
+export function duplicateBlock(editor: Editor, at: number) {
+  const pos = targetPos(editor.state.doc, at)
+  const node = editor.state.doc.nodeAt(pos)
+  if (node) editor.view.dispatch(editor.state.tr.insert(pos + node.nodeSize, copyOf(node)))
 }
 
 /** Deletes the block. A list or quote goes with the last thing in it; a panel, column or table cell
