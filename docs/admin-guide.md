@@ -10,10 +10,17 @@ WikiCraft is one program plus PostgreSQL (15 or newer).
 **Docker Compose** (simplest):
 
 ```bash
+curl -LO https://github.com/ortic/WikiCraft/releases/latest/download/docker-compose.yml
+echo "WIKICRAFT_DB_PASSWORD=$(openssl rand -hex 16)" > .env
 docker compose up -d          # WikiCraft on :8787 and PostgreSQL
 ```
 
-**Single binary**: release builds carry the web app inside them.
+This runs the released image, `ghcr.io/ortic/wikicraft`. `WIKICRAFT_VERSION=0.1.0` in `.env` stays with one
+version instead of the latest. The `docker-compose.yml` in the repository builds the image from source
+instead.
+
+**Single binary**: each [release](https://github.com/ortic/WikiCraft/releases) has one for Linux (x86-64
+and ARM), with the web app inside. SAML sign-in is only in the Docker image.
 
 ```bash
 export WIKICRAFT_DATABASE_URL=postgres://wikicraft:secret@db.internal:5432/wikicraft
@@ -268,8 +275,17 @@ recorded in the audit log.
 
 ## Upgrades
 
-Stop the old version (or roll the deployment), start the new one. Migrations run automatically;
-take a database backup first. Live editors reconnect on their own.
+Read the [changelog](../CHANGELOG.md) and take a backup first. Then stop the old version (or roll the
+deployment) and start the new one; with Docker Compose and the released image that is
+`docker compose pull && docker compose up -d`. Migrations run automatically. Live editors reconnect on their
+own.
+
+A database that a newer version has used doesn't work with an older one: going back needs the backup.
+
+**From a build of your own to the released image**: the release must be at least as new as your build. In the
+directory you start WikiCraft from, replace `docker-compose.yml` with the one of the release and put the
+database password you have used so far into `.env` (`change-me` if you never set one). The volumes stay the
+same as long as the name of the directory does.
 
 ## Monitoring
 

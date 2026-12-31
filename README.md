@@ -59,10 +59,24 @@ Documentation: [user guide](docs/user-guide.md) · [admin guide](docs/admin-guid
 
 ## Quick start (Docker)
 
+With the [latest release](https://github.com/ortic/WikiCraft/releases/latest), in a new directory:
+
+```bash
+curl -LO https://github.com/ortic/WikiCraft/releases/latest/download/docker-compose.yml
+echo "WIKICRAFT_DB_PASSWORD=$(openssl rand -hex 16)" > .env   # keep this file: the database has this password
+docker compose up -d
+open http://localhost:8787                              # the first visit runs the setup wizard
+```
+
+To update, make a backup, then `docker compose pull && docker compose up -d`. Each release also has Linux
+binaries; the [changelog](CHANGELOG.md) says what is new.
+
+Or build the current state from source, in a clone of this repository:
+
 ```bash
 export WIKICRAFT_DB_PASSWORD=$(openssl rand -hex 16)   # else the database password is "change-me"
 docker compose up -d                                    # builds the image on first start (takes a while)
-open http://localhost:8787                              # the first visit runs the setup wizard
+open http://localhost:8787
 ```
 
 ## Deployment & scaling
@@ -153,6 +167,20 @@ npm ci && npx playwright install chromium
 npx playwright test      # starts the server on :8799 with a fresh database (scripts/e2e-server.sh)
 E2E_BASE_URL=http://127.0.0.1:8799 npx playwright test   # against a server you started yourself
 ```
+
+### Releases
+
+1. In a pull request, change the version where it stands (`git grep -nF 0.1.0`: the `Cargo.toml` files,
+   `web/package.json`, `scripts/gen-openapi.py`), run `cargo update -w`, `npm install` in `web/` and
+   `python3 scripts/gen-openapi.py` for the files made from these, and describe the changes under
+   `## <version>` in [CHANGELOG.md](CHANGELOG.md).
+2. When it is merged and CI has passed on `master`, tag that commit:
+   `git tag v0.1.0 && git push origin v0.1.0`.
+3. The [release workflow](.github/workflows/release.yml) builds and tries the image and the binaries,
+   pushes the image to `ghcr.io/ortic/wikicraft` (`0.1.0`, `0.1` and `latest`; a version such as
+   `0.2.0-rc.1` only under its own name) and makes a **draft** of the release.
+4. Look at the draft on GitHub and publish it. For the very first release, also make the package
+   `wikicraft` public (its *Package settings*): new packages are private.
 
 ### CLI
 

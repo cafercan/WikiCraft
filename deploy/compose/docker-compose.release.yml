@@ -1,0 +1,41 @@
+# WikiCraft + PostgreSQL from the released image, without the source code. Each release on GitHub has
+# this file as docker-compose.yml:
+#   curl -LO https://github.com/ortic/WikiCraft/releases/latest/download/docker-compose.yml
+#   echo "WIKICRAFT_DB_PASSWORD=$(openssl rand -hex 16)" > .env
+#   docker compose up -d                              → http://localhost:8787
+# Update (back up first):  docker compose pull && docker compose up -d
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: wikicraft
+      POSTGRES_PASSWORD: ${WIKICRAFT_DB_PASSWORD:?put WIKICRAFT_DB_PASSWORD=... into the file .env}
+      POSTGRES_DB: wikicraft
+    volumes:
+      - db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U wikicraft"]
+      interval: 5s
+      retries: 10
+    restart: unless-stopped
+
+  wikicraft:
+    # WIKICRAFT_VERSION=0.1.0 in .env stays with that version
+    image: ghcr.io/ortic/wikicraft:${WIKICRAFT_VERSION:-latest}
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      WIKICRAFT_DATABASE_URL: postgres://wikicraft:${WIKICRAFT_DB_PASSWORD}@db:5432/wikicraft
+      WIKICRAFT_BASE_URL: ${WIKICRAFT_BASE_URL:-http://localhost:8787}
+      # behind HTTPS (reverse proxy) set this to true
+      WIKICRAFT_SECURE_COOKIES: ${WIKICRAFT_SECURE_COOKIES:-false}
+    ports:
+      - "8787:8787"
+    volumes:
+      - data:/data
+    restart: unless-stopped
+
+volumes:
+  db:
+  data:
