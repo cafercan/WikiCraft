@@ -22,6 +22,8 @@ import { contentExtensions } from './extensions'
 import { issueRef } from './nodes'
 import { EmoticonSuggest, PageLinkSuggest, SlashCommand, mentionSuggestion, slashItems } from './suggest'
 import { TableMenu } from './TableMenu'
+import { TableHandles } from './TableHandles'
+import { lineAt } from './tableLines'
 import { LinkMenu } from './LinkMenu'
 import { BlockMenu } from './BlockMenu'
 import LinkDialog, { canLink } from './LinkDialog'
@@ -450,6 +452,7 @@ function LiveEditor({ pageId, user, editable, onPresence, onSynced, onCommentCli
     )
   }
   const [handleNode, setHandleNode] = useState<PMNode | null>(null)
+  const [handleInTable, setHandleInTable] = useState(false)
   const handleBlockId = (handleNode?.attrs[BLOCK_ID_ATTR] as string | null | undefined) ?? null
   const [hoverBlock, setHoverBlock] = useState<{ id: string; top: number; left: number } | null>(null)
   const onMouseMove = (e: React.MouseEvent) => {
@@ -539,16 +542,18 @@ function LiveEditor({ pageId, user, editable, onPresence, onSynced, onCommentCli
         </BubbleMenu>
       )}
       {editor && isEditable && <TableMenu editor={editor} />}
+      {editor && isEditable && <TableHandles editor={editor} />}
       {editor && isEditable && <LinkMenu editor={editor} onOpen={openHref} onEdit={setLink} />}
       {editor && isEditable && linkDialog && <LinkDialog editor={editor} pageId={pageId} onUpload={async () => uploadFiles(pageId, (await pickFiles('')).slice(0, 1))} onClose={closeLinkDialog} />}
       {/* drag blocks (and list items) to move them; a click opens the block's menu */}
       {editor && isEditable && (
-        <DragHandle editor={editor} className="drag-handle" nested={NESTED} onNodeChange={({ node }) => setHandleNode(node)}>
-          {/* always there: the handle is placed by its width, and would cover the text if it grew */}
+        <DragHandle editor={editor} className="drag-handle" nested={NESTED} onNodeChange={({ node, pos, editor }) => { setHandleNode(node); setHandleInTable(!!node && (node.type.name === 'table' || !!lineAt(editor.state.doc, pos, 'row'))) }}>
+          {/* always there: the handle is placed by its width, and would cover the text if it grew. In a
+              table its place is for the handle of the row, and the link is in the menu */}
           <button
             type="button"
             className="block-link"
-            style={{ visibility: handleBlockId ? undefined : 'hidden' }}
+            style={{ visibility: handleBlockId && !handleInTable ? undefined : 'hidden' }}
             title={tr('Copy link to this block')}
             aria-label={tr('Copy link to this block')}
             draggable={false}
