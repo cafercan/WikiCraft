@@ -303,6 +303,18 @@ own.
 
 A database that a newer version has used doesn't work with an older one: going back needs the backup.
 
+**"Collation version mismatch" in the log**: `docker compose pull` also fetches newer builds of the PostgreSQL
+image. When one comes with another version of the C library, PostgreSQL warns that text may sort differently
+than before, and indexes on text can miss rows until they are rebuilt. Take a backup, then rebuild them once
+while WikiCraft is stopped:
+
+```bash
+docker compose stop wikicraft
+docker compose exec db psql -U wikicraft -c "REINDEX DATABASE wikicraft"
+docker compose exec db psql -U wikicraft -c "ALTER DATABASE wikicraft REFRESH COLLATION VERSION"
+docker compose start wikicraft
+```
+
 **From a build of your own to the released image**: the release must be at least as new as your build. In the
 directory you start WikiCraft from, replace `docker-compose.yml` with the one of the release and put the
 database password you have used so far into `.env` (`change-me` if you never set one). The volumes stay the
