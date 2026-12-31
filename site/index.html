@@ -8,9 +8,12 @@
 <meta property="og:title" content="WikiCraft: the open-source wiki for your team">
 <meta property="og:description" content="Self-hosted team wiki with real-time co-editing, fast search, granular permissions and SSO. One Rust binary plus PostgreSQL.">
 <meta property="og:type" content="website">
+<meta property="og:url" content="https://ortic.github.io/WikiCraft/">
 <meta property="og:image" content="https://ortic.github.io/WikiCraft/img/page.png">
+<meta property="og:image:alt" content="A runbook page in WikiCraft with a page tree, properties, tasks and a table">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#4f46e5">
+<link rel="canonical" href="https://ortic.github.io/WikiCraft/">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="preload" href="fonts/inter-latin-wght.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
@@ -45,6 +48,7 @@
   <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 20s-7.5-4.6-7.5-10A4.5 4.5 0 0 1 12 7a4.5 4.5 0 0 1 7.5 3c0 5.4-7.5 10-7.5 10z"/></symbol>
   <symbol id="i-plug" viewBox="0 0 24 24"><path d="M9 3v4M15 3v4M6.5 7h11v4a5.5 5.5 0 0 1-11 0V7z"/><path d="M12 16.5V21"/></symbol>
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
   <symbol id="i-github" viewBox="0 0 16 16"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></symbol>
 </svg>
 
@@ -55,12 +59,24 @@
     <a class="brand" href="#top"><img src="favicon.svg" alt="" width="28" height="28">WikiCraft</a>
     <nav aria-label="Main">
       <a href="#features">Features</a>
+      <a href="#move">Moving in</a>
       <a href="#start">Get started</a>
       <a href="#deploy">Deployment</a>
       <a href="#developers">Developers</a>
       <a href="#docs">Docs</a>
       <a class="btn btn-ghost btn-sm" href="https://github.com/ortic/WikiCraft"><svg class="icon fill"><use href="#i-github"/></svg>GitHub</a>
     </nav>
+    <details class="menu">
+      <summary aria-label="Menu"><svg class="icon"><use href="#i-menu"/></svg></summary>
+      <nav aria-label="Menu">
+        <a href="#features">Features</a>
+        <a href="#move">Moving in</a>
+        <a href="#start">Get started</a>
+        <a href="#deploy">Deployment</a>
+        <a href="#developers">Developers</a>
+        <a href="#docs">Docs</a>
+      </nav>
+    </details>
   </div>
 </header>
 
@@ -175,24 +191,6 @@
 
     <div class="feature">
       <div class="feature-text">
-        <div class="kicker"><svg class="icon"><use href="#i-chat"/></svg>Comments</div>
-        <h3>Discuss right where the text is</h3>
-        <p>Select a sentence and comment on it, or start a thread under the page. Mention people to pull them in; resolve the thread when it's settled.</p>
-        <ul class="checks">
-          <li><svg class="icon"><use href="#i-check"/></svg><span><b>Inline and page comments</b> with replies, images, likes, resolve and reopen</span></li>
-          <li><svg class="icon"><use href="#i-check"/></svg><span><b>@mentions</b> and <b>watches</b> on pages, page trees or whole spaces</span></li>
-          <li><svg class="icon"><use href="#i-check"/></svg><span><b>Notifications</b> in the app and as e-mail digests, plus a personal "My tasks" list</span></li>
-        </ul>
-      </div>
-      <figure class="shot">
-        <button type="button" data-zoom="img/comments.png" data-caption="An inline comment on a sentence, next to a page thread with replies.">
-          <img src="img/comments.png" width="1150" height="800" loading="lazy" alt="A spec page with a highlighted sentence and the comments panel showing a thread with replies and an inline comment">
-        </button>
-      </figure>
-    </div>
-
-    <div class="feature flip">
-      <div class="feature-text">
         <div class="kicker"><svg class="icon"><use href="#i-table"/></svg>Structure</div>
         <h3>Reports that keep themselves up to date</h3>
         <p>Give pages typed properties like owner, tier or review date. A properties report collects them into a table that updates whenever a page changes.</p>
@@ -207,60 +205,6 @@
       <figure class="shot">
         <button type="button" data-zoom="img/report.png" data-caption="A properties report listing projects by status, with the budget of each group added up.">
           <img src="img/report.png" width="880" height="740" loading="lazy" alt="A properties report: a table of projects grouped by status, with lead, area, due date and budget, and the latest date and the sum of the budgets below each group">
-        </button>
-      </figure>
-    </div>
-
-    <div class="feature">
-      <div class="feature-text">
-        <div class="kicker"><svg class="icon"><use href="#i-timeline"/></svg>Planning</div>
-        <h3>Plans that live next to the docs</h3>
-        <p>Timelines, live issue tables and decisions sit in the same page as the reasoning behind them. Shown here in the dark theme.</p>
-        <ul class="checks">
-          <li><svg class="icon"><use href="#i-check"/></svg><span><b>Roadmaps</b> brought over from your old wiki become timelines with lanes, bars and milestones</span></li>
-          <li><svg class="icon"><use href="#i-check"/></svg><span><b>Issue chips</b> from Jira, GitHub and GitLab, and live tables from Jira queries</span></li>
-          <li><svg class="icon"><use href="#i-check"/></svg><span><b>Status labels, dates and decisions</b> inline in the text, with reports across spaces</span></li>
-        </ul>
-      </div>
-      <figure class="shot">
-        <button type="button" data-zoom="img/roadmap-dark.png" data-caption="A roadmap timeline in the dark theme.">
-          <img src="img/roadmap-dark.png" width="880" height="700" loading="lazy" alt="A roadmap page in the dark theme with a timeline of three lanes, bars per project and a launch milestone">
-        </button>
-      </figure>
-    </div>
-
-    <div class="feature flip">
-      <div class="feature-text">
-        <div class="kicker"><svg class="icon"><use href="#i-history"/></svg>History</div>
-        <h3>Every change, accounted for</h3>
-        <p>WikiCraft keeps every version. Compare any two word by word, inline or side by side, and restore an older one in a click.</p>
-        <ul class="checks">
-          <li><svg class="icon"><use href="#i-check"/></svg><span><b>Version history</b> with word-level comparison and restore</span></li>
-          <li><svg class="icon"><use href="#i-check"/></svg><span><b>"Changed since your last visit"</b> highlights on pages you come back to</span></li>
-          <li><svg class="icon"><use href="#i-check"/></svg><span><b>Audit log</b> for admins, and who viewed a page</span></li>
-        </ul>
-      </div>
-      <figure class="shot">
-        <button type="button" data-zoom="img/history.png" data-caption="Two versions compared word by word.">
-          <img src="img/history.png" width="1110" height="560" loading="lazy" alt="The history of a pricing page comparing version 2 with version 1, with changed words struck through and added lines in green">
-        </button>
-      </figure>
-    </div>
-
-    <div class="feature">
-      <div class="feature-text">
-        <div class="kicker"><svg class="icon"><use href="#i-search"/></svg>Search</div>
-        <h3>Find it in seconds</h3>
-        <p>Full-text search with snippets covers pages, blog posts and the text inside attached files. It forgives typos and understands word forms in your language.</p>
-        <ul class="checks">
-          <li><svg class="icon"><use href="#i-check"/></svg><span><b>Inside attachments</b>: PDF, Office documents and text files</span></li>
-          <li><svg class="icon"><use href="#i-check"/></svg><span><b>Filters and saved searches</b>, plus browser search integration</span></li>
-          <li><svg class="icon"><use href="#i-check"/></svg><span><b>A query language</b> for precise lists: <code>space = ENG and label = runbook and lastModified &gt; now("-30d")</code></span></li>
-        </ul>
-      </div>
-      <figure class="shot">
-        <button type="button" data-zoom="img/search.png" data-caption="Search results with snippets and filters.">
-          <img src="img/search.png" width="1110" height="600" loading="lazy" alt="Search results for runbook with snippets, a space filter, type and date filters, a query button and saved searches">
         </button>
       </figure>
     </div>
@@ -282,11 +226,77 @@
         </button>
       </figure>
     </div>
+
+    <div class="shot-cards">
+      <article class="shot-card">
+        <figure class="shot">
+          <button type="button" data-zoom="img/comments.png" data-caption="An inline comment on a sentence, next to a page thread with replies.">
+            <img src="img/comments.png" width="1150" height="800" loading="lazy" alt="A spec page with a highlighted sentence and the comments panel showing a thread with replies and an inline comment">
+          </button>
+        </figure>
+        <h3><svg class="icon"><use href="#i-chat"/></svg>Discuss right where the text is</h3>
+        <p>Comment on a sentence or start a thread under the page. Mention people, resolve what is settled, and watch pages, page trees or whole spaces in the app or by e-mail digest.</p>
+      </article>
+      <article class="shot-card">
+        <figure class="shot">
+          <button type="button" data-zoom="img/roadmap-dark.png" data-caption="A roadmap timeline in the dark theme.">
+            <img src="img/roadmap-dark.png" width="880" height="700" loading="lazy" alt="A roadmap page in the dark theme with a timeline of three lanes, bars per project and a launch milestone">
+          </button>
+        </figure>
+        <h3><svg class="icon"><use href="#i-timeline"/></svg>Plans that live next to the docs</h3>
+        <p>Timelines from your old wiki, issues from Jira, GitHub and GitLab, decisions and status labels sit in the same page as the reasoning behind them.</p>
+      </article>
+      <article class="shot-card wide">
+        <figure class="shot">
+          <button type="button" data-zoom="img/search.png" data-caption="Search results with snippets and filters.">
+            <img src="img/search.png" width="1110" height="600" loading="lazy" alt="Search results for runbook with snippets, a space filter, type and date filters, a query button and saved searches">
+          </button>
+        </figure>
+        <h3><svg class="icon"><use href="#i-search"/></svg>Find it in seconds</h3>
+        <p>Full-text search looks into PDF, Office and text attachments too, forgives typos and knows the word forms of your language. A query language makes precise lists.</p>
+      </article>
+      <article class="shot-card wide">
+        <figure class="shot">
+          <button type="button" data-zoom="img/history.png" data-caption="Two versions compared word by word.">
+            <img src="img/history.png" width="1110" height="560" loading="lazy" alt="The history of a pricing page comparing version 2 with version 1, with changed words struck through and added lines in green">
+          </button>
+        </figure>
+        <h3><svg class="icon"><use href="#i-history"/></svg>Every change, accounted for</h3>
+        <p>Compare any two versions word by word and restore an older one in a click. Pages you come back to highlight what changed since your last visit.</p>
+      </article>
+    </div>
+  </div>
+</section>
+
+<!-- ================= moving in ================= -->
+<section id="move" class="alt" aria-labelledby="move-title">
+  <div class="wrap">
+    <div class="section-head">
+      <div class="kicker">Moving in</div>
+      <h2 id="move-title">Bring your old wiki with you</h2>
+      <p>Import a complete export of your current wiki, self-hosted or cloud, and carry on where you left off.</p>
+    </div>
+    <ol class="flow">
+      <li><div><b>Try it without risk</b><p>A dry run reads the export and reports what it holds and how each macro will be handled. Nothing is written.</p></div></li>
+      <li><div><b>Import</b><p>Spaces arrive with their page trees, history, files and people. Links between pages are rewritten.</p></div></li>
+      <li><div><b>Catch up and switch</b><p>Still working in the old wiki? An update import brings later changes across before you switch over.</p></div></li>
+    </ol>
+    <div class="move">
+      <ul class="checks">
+        <li><svg class="icon"><use href="#i-check"/></svg><span><b>Page history</b> with the original authors and dates</span></li>
+        <li><svg class="icon"><use href="#i-check"/></svg><span><b>Comments</b>, inline ones still anchored to their text</span></li>
+        <li><svg class="icon"><use href="#i-check"/></svg><span><b>Permissions</b>: groups, space permissions and page restrictions</span></li>
+        <li><svg class="icon"><use href="#i-check"/></svg><span><b>50+ macros</b> mapped to native blocks; unknown ones are kept, not dropped</span></li>
+        <li><svg class="icon"><use href="#i-check"/></svg><span><b>Old links</b> redirect to the imported pages, so bookmarks survive</span></li>
+        <li><svg class="icon"><use href="#i-check"/></svg><span><b>Other sources</b>: Notion, Markdown, Obsidian, HTML and Word</span></li>
+      </ul>
+      <a class="btn btn-ghost" href="https://github.com/ortic/WikiCraft/blob/master/docs/migrating-from-confluence.md">Read the migration guide <svg class="icon"><use href="#i-arrow"/></svg></a>
+    </div>
   </div>
 </section>
 
 <!-- ================= everything ================= -->
-<section class="alt" aria-labelledby="all-title">
+<section aria-labelledby="all-title">
   <div class="wrap">
     <div class="section-head">
       <div class="kicker">And much more</div>
@@ -298,27 +308,24 @@
         <h3><svg class="icon"><use href="#i-lock"/></svg>Permissions</h3>
         <ul>
           <li>Workspace roles and space roles per user, group or the space default</li>
-          <li>Granular rights: add or delete pages, blog posts, comments and files; export; archive</li>
+          <li>Granular rights to add, delete, export and archive</li>
           <li>Page view and edit restrictions, inherited down the tree</li>
-          <li>"Inspect permissions" and access requests</li>
           <li>Guests, public spaces and share links with expiry and password</li>
         </ul>
       </div>
       <div class="group">
         <h3><svg class="icon"><use href="#i-shield"/></svg>Sign-in and security</h3>
         <ul>
-          <li>OpenID Connect: Microsoft Entra ID, Google, GitLab, Okta, Keycloak, Authentik and more</li>
-          <li>GitHub, LDAP / Active Directory and SAML 2.0, several at once, with group sync</li>
-          <li>Two-factor authentication (TOTP), optionally required</li>
-          <li>Audit log, expiring read-only or read/write API tokens</li>
-          <li>Virus scanning with ClamAV, strict CSP and HSTS</li>
+          <li>OpenID Connect: Microsoft Entra ID, Google, Okta, Keycloak and more</li>
+          <li>GitHub, LDAP / Active Directory and SAML 2.0, with group sync</li>
+          <li>Passkeys and two-factor authentication, optionally required</li>
+          <li>Audit log, expiring API tokens, virus scanning with ClamAV</li>
         </ul>
       </div>
       <div class="group">
         <h3><svg class="icon"><use href="#i-import"/></svg>Moving in and out</h3>
         <ul>
-          <li>Full wiki exports (XML and cloud formats) with history, comments, restrictions, authors and 50+ macros, plus a dry-run report</li>
-          <li>Update imports bring later changes across; old URLs redirect to the imported pages</li>
+          <li>Full wiki exports in XML and cloud formats, <a href="#move">see above</a></li>
           <li>Markdown and Obsidian vaults, Notion (databases become page properties), HTML and Word</li>
           <li>Export pages as PDF (typeset, with cover and contents), Word, Markdown or HTML</li>
           <li>Whole spaces as a static site, a Markdown tree or a restorable backup</li>
@@ -330,33 +337,31 @@
           <li>REST API with an OpenAPI 3.1 description</li>
           <li>Webhooks, signed with HMAC; ready-made formats for Slack, Mattermost, Microsoft Teams and Google Chat</li>
           <li>Issue chips and live tables from Jira, GitHub and GitLab</li>
-          <li>Embeds and link previews for the tools your team already uses</li>
         </ul>
       </div>
       <div class="group">
         <h3><svg class="icon"><use href="#i-nodes"/></svg>AI</h3>
         <ul>
           <li>Built-in MCP server: assistants search, query, read and write pages with the user's permissions</li>
-          <li>Retrieval API for RAG: passages cut along headings, hybrid keyword and semantic ranking, a link to the exact block</li>
-          <li>Semantic ranking with any OpenAI-compatible embeddings API, local models included</li>
-          <li>Optional "Ask the wiki" answers with citations</li>
+          <li>Retrieval API for RAG with keyword and semantic ranking</li>
+          <li>Optional "Ask the wiki" answers with citations, from Claude or a model in your own network</li>
         </ul>
       </div>
       <div class="group">
         <h3><svg class="icon"><use href="#i-users"/></svg>People and administration</h3>
         <ul>
           <li>Profiles with photos, a people directory, following colleagues' activity</li>
-          <li>Invitations, groups, deactivation, merging imported authors into real accounts</li>
+          <li>Invitations, groups, merging imported authors into real accounts</li>
           <li>Announcement banner, feature switches, attachment limits and blocked file types</li>
-          <li>Usage overview, space directory and categories</li>
         </ul>
       </div>
     </div>
+    <p class="more"><a href="https://github.com/ortic/WikiCraft/blob/master/docs/features.md">See the full feature list <svg class="icon"><use href="#i-arrow"/></svg></a></p>
   </div>
 </section>
 
 <!-- ================= get started ================= -->
-<section id="start" aria-labelledby="start-title">
+<section id="start" class="alt" aria-labelledby="start-title">
   <div class="wrap">
     <div class="section-head">
       <div class="kicker">Get started</div>
@@ -367,41 +372,37 @@
       <div>
         <div class="tabs" role="tablist" aria-label="Ways to install">
           <button role="tab" id="tab-docker" aria-controls="panel-docker" aria-selected="true"><svg class="icon"><use href="#i-box"/></svg>Docker Compose</button>
-          <button role="tab" id="tab-source" aria-controls="panel-source" aria-selected="false" tabindex="-1"><svg class="icon"><use href="#i-terminal"/></svg>From source</button>
+          <button role="tab" id="tab-binary" aria-controls="panel-binary" aria-selected="false" tabindex="-1"><svg class="icon"><use href="#i-terminal"/></svg>Linux binary</button>
           <button role="tab" id="tab-k8s" aria-controls="panel-k8s" aria-selected="false" tabindex="-1"><svg class="icon"><use href="#i-layers"/></svg>Kubernetes</button>
         </div>
 
         <div class="panel" role="tabpanel" id="panel-docker" aria-labelledby="tab-docker">
-          <div class="code"><button class="copy" type="button" aria-label="Copy commands"><svg class="icon"><use href="#i-copy"/></svg></button><pre><code>git clone https://github.com/ortic/WikiCraft.git
-cd WikiCraft
-export WIKICRAFT_DB_PASSWORD=$(openssl rand -hex 16)
-docker compose up -d   <span class="c"># builds the image on first start</span></code></pre></div>
-          <p>Then open <a href="http://localhost:8787">http://localhost:8787</a>. The compose file starts PostgreSQL 17 with pgvector and keeps data in two volumes. Without <code>WIKICRAFT_DB_PASSWORD</code> the database password is <code>change-me</code>.</p>
+          <div class="code"><button class="copy" type="button" aria-label="Copy commands"><svg class="icon"><use href="#i-copy"/></svg></button><pre tabindex="0"><code>mkdir wikicraft &amp;&amp; cd wikicraft
+curl -LO https://github.com/ortic/WikiCraft/releases/latest/download/docker-compose.yml
+echo "WIKICRAFT_DB_PASSWORD=$(openssl rand -hex 16)" &gt; .env
+docker compose up -d</code></pre></div>
+          <p>Then open <a href="http://localhost:8787">http://localhost:8787</a>. Keep the <code>.env</code> file: it holds the database password. The image runs on x86-64 and ARM.</p>
+          <p>To update later, make a backup, then run <code>docker compose pull</code> and <code>docker compose up -d</code>.</p>
         </div>
 
-        <div class="panel" role="tabpanel" id="panel-source" aria-labelledby="tab-source" hidden>
-          <p>Needs Rust 1.94 or newer, Node 20.19+ or 22.12+ and PostgreSQL 15 or newer. Release builds embed the web app, so the result is a single file you can copy anywhere.</p>
-          <div class="code"><button class="copy" type="button" aria-label="Copy commands"><svg class="icon"><use href="#i-copy"/></svg></button><pre><code>git clone https://github.com/ortic/WikiCraft.git
-cd WikiCraft
-(cd web &amp;&amp; npm ci &amp;&amp; npm run build)
-cargo build --release -p wikicraft
-
+        <div class="panel" role="tabpanel" id="panel-binary" aria-labelledby="tab-binary" hidden>
+          <p>Download the archive for x86-64 or ARM from the <a href="https://github.com/ortic/WikiCraft/releases/latest">latest release</a>. The web app is inside; all you add is PostgreSQL 15 or newer. SAML sign-in is only in the Docker image.</p>
+          <div class="code"><button class="copy" type="button" aria-label="Copy commands"><svg class="icon"><use href="#i-copy"/></svg></button><pre tabindex="0"><code>tar -xzf wikicraft-*-linux-*.tar.gz
+cd wikicraft-*-linux-*/
 export WIKICRAFT_DATABASE_URL=postgres://wikicraft:secret@localhost:5432/wikicraft
 export WIKICRAFT_BIND=0.0.0.0:8787
-./target/release/wikicraft serve   <span class="c"># migrations run on startup</span></code></pre></div>
+./wikicraft serve   <span class="c"># migrations run on startup</span></code></pre></div>
         </div>
 
         <div class="panel" role="tabpanel" id="panel-k8s" aria-labelledby="tab-k8s" hidden>
-          <p>The manifests in <code>deploy/kubernetes</code> run several replicas: attachments in S3-compatible storage, search and live editing shared through PostgreSQL, no sticky sessions. Build the image and push it to your registry first.</p>
-          <div class="code"><button class="copy" type="button" aria-label="Copy commands"><svg class="icon"><use href="#i-copy"/></svg></button><pre><code>docker build -t registry.example.com/wikicraft:latest .
-docker push registry.example.com/wikicraft:latest
-
-cd deploy/kubernetes
+          <p>The manifests in <code>deploy/kubernetes</code> run several replicas: attachments in S3-compatible storage, search and live editing shared through PostgreSQL, no sticky sessions.</p>
+          <div class="code"><button class="copy" type="button" aria-label="Copy commands"><svg class="icon"><use href="#i-copy"/></svg></button><pre tabindex="0"><code>git clone https://github.com/ortic/WikiCraft.git
+cd WikiCraft/deploy/kubernetes
 cp secret.example.yaml secret.yaml
-<span class="c"># edit secret.yaml, configmap.yaml, ingress.yaml and the</span>
-<span class="c"># image in kustomization.yaml, then:</span>
+<span class="c"># edit secret.yaml, configmap.yaml and ingress.yaml, then:</span>
 kubectl apply -k .</code></pre></div>
         </div>
+        <p class="aside">Prefer to build it yourself? See <a href="https://github.com/ortic/WikiCraft/blob/master/docs/development.md">Development</a>.</p>
       </div>
 
       <div>
@@ -419,7 +420,7 @@ kubectl apply -k .</code></pre></div>
 </section>
 
 <!-- ================= deployment ================= -->
-<section id="deploy" class="alt" aria-labelledby="deploy-title">
+<section id="deploy" aria-labelledby="deploy-title">
   <div class="wrap">
     <div class="section-head">
       <div class="kicker">Deployment</div>
@@ -430,11 +431,11 @@ kubectl apply -k .</code></pre></div>
       <table>
         <thead><tr><th scope="col"></th><th scope="col">Single instance</th><th scope="col">Scaled (several replicas)</th></tr></thead>
         <tbody>
-          <tr><th scope="row">Start with</th><td><code>docker compose up -d</code></td><td><code>deploy/kubernetes</code> or the scaled compose file</td></tr>
-          <tr><th scope="row">Database</th><td>PostgreSQL</td><td>PostgreSQL (managed or HA recommended)</td></tr>
-          <tr><th scope="row">Attachments</th><td>Local volume</td><td>S3-compatible storage (S3, MinIO, R2, Ceph)</td></tr>
-          <tr><th scope="row">Search</th><td>Embedded index</td><td>Shared index in PostgreSQL</td></tr>
-          <tr><th scope="row">Live editing</th><td>In-process</td><td>Replicas relay edits through PostgreSQL, no sticky sessions</td></tr>
+          <tr><th scope="row">Start with</th><td data-label="Single"><code>docker compose up -d</code></td><td data-label="Scaled"><code>deploy/kubernetes</code> or the scaled compose file</td></tr>
+          <tr><th scope="row">Database</th><td data-label="Single">PostgreSQL</td><td data-label="Scaled">PostgreSQL (managed or HA recommended)</td></tr>
+          <tr><th scope="row">Attachments</th><td data-label="Single">Local volume</td><td data-label="Scaled">S3-compatible storage (S3, MinIO, R2, Ceph)</td></tr>
+          <tr><th scope="row">Search</th><td data-label="Single">Embedded index</td><td data-label="Scaled">Shared index in PostgreSQL</td></tr>
+          <tr><th scope="row">Live editing</th><td data-label="Single">In-process</td><td data-label="Scaled">Replicas relay edits through PostgreSQL, no sticky sessions</td></tr>
           <tr><th scope="row">Background jobs</th><td colspan="2">PostgreSQL queue; any replica picks up work, crashed jobs are detected</td></tr>
         </tbody>
       </table>
@@ -449,7 +450,7 @@ kubectl apply -k .</code></pre></div>
 </section>
 
 <!-- ================= developers ================= -->
-<section id="developers" aria-labelledby="dev-title">
+<section id="developers" class="alt" aria-labelledby="dev-title">
   <div class="wrap">
     <div class="section-head">
       <div class="kicker">For developers</div>
@@ -460,9 +461,9 @@ kubectl apply -k .</code></pre></div>
       <div class="card">
         <div>
         <h3><svg class="icon"><use href="#i-terminal"/></svg>REST API</h3>
-        <p>Versioned under <code>/api/v1</code>, described in OpenAPI 3.1 at <code>/api/openapi.yaml</code>. Write pages as ProseMirror JSON or plain Markdown.</p>
+        <p>Versioned under <code>/api/v1</code>, described in OpenAPI 3.1 at <code>/api/openapi.yaml</code>. Write pages as ProseMirror JSON or plain Markdown. <a href="https://github.com/ortic/WikiCraft/blob/master/docs/api.md">API and webhooks</a></p>
         </div>
-        <div class="code"><pre><code>curl -X PUT https://wiki.example.com/api/v1/pages/$ID/content \
+        <div class="code"><pre tabindex="0"><code>curl -X PUT https://wiki.example.com/api/v1/pages/$ID/content \
   -H "Authorization: Bearer wct_…" \
   -H "Content-Type: application/json" \
   -d '{"markdown": "# Release notes\n\nShipped today."}'</code></pre></div>
@@ -470,18 +471,18 @@ kubectl apply -k .</code></pre></div>
       <div class="card">
         <div>
         <h3><svg class="icon"><use href="#i-nodes"/></svg>AI assistants (MCP)</h3>
-        <p>Point any MCP client at your wiki. Assistants search, query, read and write pages with the token owner's permissions.</p>
+        <p>Point any MCP client at your wiki. Assistants search, query, read and write pages with the token owner's permissions. <a href="https://github.com/ortic/WikiCraft/blob/master/docs/ai.md#ai-assistants-mcp">MCP setup</a></p>
         </div>
-        <div class="code"><pre><code>claude mcp add --transport http wikicraft \
+        <div class="code"><pre tabindex="0"><code>claude mcp add --transport http wikicraft \
   https://wiki.example.com/api/mcp \
   --header "Authorization: Bearer wct_…"</code></pre></div>
       </div>
       <div class="card">
         <div>
         <h3><svg class="icon"><use href="#i-search"/></svg>Retrieval for RAG</h3>
-        <p>Ask a question, get the passages that answer it, each linked to the exact block, filtered by what the caller may read.</p>
+        <p>Ask a question, get the passages that answer it, each linked to the exact block, filtered by what the caller may read. <a href="https://github.com/ortic/WikiCraft/blob/master/docs/ai.md#retrieval-api-rag">Retrieval API</a></p>
         </div>
-        <div class="code"><pre><code>curl -H "Authorization: Bearer wct_…" \
+        <div class="code"><pre tabindex="0"><code>curl -H "Authorization: Bearer wct_…" \
   "https://wiki.example.com/api/retrieve?q=rotate+VPN+certificates&amp;limit=5"</code></pre></div>
       </div>
     </div>
@@ -489,7 +490,7 @@ kubectl apply -k .</code></pre></div>
 </section>
 
 <!-- ================= docs ================= -->
-<section id="docs" class="alt" aria-labelledby="docs-title">
+<section id="docs" aria-labelledby="docs-title">
   <div class="wrap">
     <div class="section-head">
       <div class="kicker">Documentation</div>
@@ -497,11 +498,14 @@ kubectl apply -k .</code></pre></div>
     </div>
     <div class="docs">
       <a class="doc" href="https://github.com/ortic/WikiCraft/blob/master/docs/user-guide.md"><span class="badge-icon"><svg class="icon"><use href="#i-book"/></svg></span><div><b>User guide</b><span>Reading, writing, collaborating and sharing.</span></div></a>
-      <a class="doc" href="https://github.com/ortic/WikiCraft/blob/master/docs/admin-guide.md"><span class="badge-icon"><svg class="icon"><use href="#i-server"/></svg></span><div><b>Admin guide</b><span>Installing, sign-in, permissions, e-mail, backups, upgrades and monitoring.</span></div></a>
+      <a class="doc" href="https://github.com/ortic/WikiCraft/blob/master/docs/admin-guide.md"><span class="badge-icon"><svg class="icon"><use href="#i-server"/></svg></span><div><b>Admin guide</b><span>Installing, people and permissions, e-mail, backups and upgrades.</span></div></a>
       <a class="doc" href="https://github.com/ortic/WikiCraft/blob/master/docs/migrating-from-confluence.md"><span class="badge-icon"><svg class="icon"><use href="#i-import"/></svg></span><div><b>Migration guide</b><span>Exporting your old wiki, the dry run, importing and what maps to what.</span></div></a>
-      <a class="doc" href="https://github.com/ortic/WikiCraft/blob/master/docs/configuration.md"><span class="badge-icon"><svg class="icon"><use href="#i-terminal"/></svg></span><div><b>Configuration</b><span>Every setting, and sign-in with SSO, LDAP and SAML.</span></div></a>
+      <a class="doc" href="https://github.com/ortic/WikiCraft/blob/master/docs/configuration.md"><span class="badge-icon"><svg class="icon"><use href="#i-lock"/></svg></span><div><b>Configuration</b><span>Every setting, and sign-in with SSO, LDAP and SAML.</span></div></a>
+      <a class="doc" href="https://github.com/ortic/WikiCraft/blob/master/docs/deployment.md"><span class="badge-icon"><svg class="icon"><use href="#i-layers"/></svg></span><div><b>Deployment and scaling</b><span>One instance or several replicas, logs, probes and metrics.</span></div></a>
+      <a class="doc" href="https://github.com/ortic/WikiCraft/blob/master/docs/api.md"><span class="badge-icon"><svg class="icon"><use href="#i-plug"/></svg></span><div><b>API and webhooks</b><span>REST endpoints, OpenAPI, webhooks and chat channels.</span></div></a>
+      <a class="doc" href="https://github.com/ortic/WikiCraft/blob/master/docs/ai.md"><span class="badge-icon"><svg class="icon"><use href="#i-nodes"/></svg></span><div><b>AI features</b><span>Assistants over MCP, retrieval for RAG and Ask the wiki.</span></div></a>
+      <a class="doc" href="https://github.com/ortic/WikiCraft/blob/master/docs/development.md"><span class="badge-icon"><svg class="icon"><use href="#i-terminal"/></svg></span><div><b>Development</b><span>Building, tests and architecture, for contributors.</span></div></a>
       <a class="doc" href="https://github.com/ortic/WikiCraft/blob/master/docs/translating.md"><span class="badge-icon"><svg class="icon"><use href="#i-globe"/></svg></span><div><b>Translating</b><span>How the interface texts are organised and how to add a language.</span></div></a>
-      <a class="doc" href="https://github.com/ortic/WikiCraft"><span class="badge-icon"><svg class="icon fill"><use href="#i-github"/></svg></span><div><b>Source code</b><span>Issues, pull requests and the roadmap on GitHub.</span></div></a>
     </div>
   </div>
 </section>
@@ -528,6 +532,7 @@ kubectl apply -k .</code></pre></div>
     <nav aria-label="Footer">
       <a href="https://github.com/ortic/WikiCraft">GitHub</a>
       <a href="https://github.com/ortic/WikiCraft/blob/master/docs/README.md">Documentation</a>
+      <a href="https://github.com/ortic/WikiCraft/releases">Releases</a>
       <a href="https://github.com/ortic/WikiCraft/blob/master/THIRD-PARTY-LICENSES.md">Third-party licenses</a>
       <a href="https://github.com/ortic/WikiCraft/issues">Report an issue</a>
     </nav>
