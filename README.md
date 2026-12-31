@@ -1,8 +1,7 @@
 # WikiCraft
 
-A self-hosted team wiki with a **Rust backend**, a real-time editor and first-class **Confluence
-migration**. Built for teams that need a new home when Confluence Data Center reaches its end of
-life (2029-03-28).
+A self-hosted team wiki with a real-time editor, fast search and fine-grained permissions. One Rust
+binary plus PostgreSQL. Imports from Confluence, Notion, Markdown, HTML and Word.
 
 **Website:** <https://ortic.github.io/WikiCraft/>: features, screenshots and how to get started.
 
@@ -13,9 +12,9 @@ life (2029-03-28).
 - **Real-time editor**: co-editing with live cursors, slash commands, tables, tasks, callouts, code, Mermaid, math, Excalidraw and draw.io
 - **Organised in spaces**: page trees, blogs, templates, labels, page properties with reports, version history, comments and notifications
 - **Search** in pages and attached files, with filters and a query language (CQL)
-- **Permissions as in Confluence**: space roles, page restrictions, guests, public links, audit log
+- **Fine-grained permissions**: space roles, page restrictions, guests, public links, audit log
 - **Sign-in** with local accounts, OpenID Connect, GitHub, LDAP / Active Directory or SAML, and two-factor authentication
-- **Import** from Confluence (Data Center and Cloud, with history, comments, permissions and working old links), Notion, Markdown / Obsidian, HTML and Word
+- **Import** from Notion, Markdown / Obsidian, HTML, Word and Confluence (with history, comments, permissions and working old links)
 - **Export** as PDF, Word, Markdown or HTML, and full backups
 - **Integrations**: REST API, webhooks, a built-in MCP server, a retrieval API for RAG and *Ask the wiki* with Claude or a model in your own network
 - **For everyone**: English, German, French, Russian and Turkish; light, dark and high-contrast themes; mobile layout; checked against WCAG 2.2 AA
