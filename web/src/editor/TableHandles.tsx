@@ -6,7 +6,7 @@ import { ArrowDown, ArrowDownToLine, ArrowLeft, ArrowLeftToLine, ArrowRight, Arr
 import { t } from '../i18n'
 import { useFloatingMenu } from '../components/floatingMenu'
 import { BLOCK_ID_ATTR } from './BlockIds'
-import { canInsert, canMove, clearLine, deleteLine, duplicateLine, insertLine, isApart, lineAt, lineOf, moveLine, type Axis, type Line } from './tableLines'
+import { canInsert, canMove, clearLine, deleteLine, duplicateLine, insertLine, isApart, lineAt, lineOf, moveLine, placeLine, places, type Axis, type Line } from './tableLines'
 
 /** The id of the first block in the table cell at `el`, or null outside the tables of this editor. */
 function cellBlock(editor: Editor, el: Element | null): string | null {
@@ -81,6 +81,31 @@ function rectOf(editor: Editor, { axis, index, map, table, pos }: Line) {
   return right - left > 12 ? { left, right, top, bottom, rtl: getComputedStyle(whole).direction === 'rtl' } : null
 }
 
+/** Where the lines of a table begin and end, by the number of lines before: on the page from the top
+ *  for rows, from the left for columns. Only for `places`, where no cell is merged across. */
+function edgesOf(editor: Editor, { axis, pos, map }: Line, at: number[]) {
+  const box = (p: number) => {
+    const el = editor.view.nodeDOM(p)
+    return el instanceof HTMLElement ? el.getBoundingClientRect() : null
+  }
+  const edges: { to: number; at: number }[] = []
+  if (axis === 'row') {
+    const rows = editor.view.nodeDOM(pos + 1)?.parentElement?.children
+    for (const to of at) {
+      const rect = rows?.[Math.min(to, map.height - 1)]?.getBoundingClientRect()
+      if (rect) edges.push({ to, at: to < map.height ? rect.top : rect.bottom })
+    }
+  } else {
+    const first = box(pos + 1 + map.map[0])
+    const rtl = !!first && getComputedStyle(editor.view.nodeDOM(pos + 1 + map.map[0]) as HTMLElement).direction === 'rtl'
+    for (const to of at) {
+      const rect = box(pos + 1 + map.map[Math.min(to, map.width - 1)])
+      if (rect) edges.push({ to, at: (to < map.width) === rtl ? rect.right : rect.left })
+    }
+  }
+  return edges
+}
+
 /** On a narrow page blocks have no grips, and there is no room for a handle before the table. */
 const hasGrips = (root: Element | null | undefined) => {
   const grip = root?.querySelector('.drag-handle')
@@ -91,12 +116,21 @@ const hasGrips = (root: Element | null | undefined) => {
  *  which is right before them. */
 const BEFORE = 28
 
-/** The handle of a row (at the start of it) or a column (at its top), and its menu. */
+/** How far the mouse goes before a click becomes dragging. */
+const SLACK = 5
+
+/** The handle of a row (at the start of it) or a column (at its top): a click opens its menu, and
+ *  dragging moves the row or column. */
 function Handle({ editor, axis, blockId, onOpen }: { editor: Editor; axis: Axis; blockId: string; onOpen: (open: boolean) => void }) {
   const { button, menu, place, setPlace, open, style } = useFloatingMenu(240, 270)
-  const [rect, setRect] = useState<{ left: number; top: number; width: number; height: number; before: number; under: boolean; rtl: boolean } | null>(null)
+  const [rect, setRect] = useState<{ left: number; top: number; width: number; height: number; before: number; under: boolean; away?: boolean; rtl: boolean } | null>(null)
   const line = lineOf(editor.state.doc, blockId, axis)
   const layer = useRef<HTMLSpanElement>(null)
+  // while dragging: where the line would go, if that is somewhere else
+  const [drag, setDrag] = useState<{ to: number | null; at: number } | null>(null)
+  const dragging = useRef(false)
+  const start = useRef<{ x: number; y: number; stop?: () => void; dragged?: boolean } | null>(null)
+  useEffect(() => () => start.current?.stop?.(), [])
   useLayoutEffect(() => {
     let frame = 0
     const put = () => {
@@ -106,7 +140,8 @@ function Handle({ editor, axis, blockId, onOpen }: { editor: Editor; axis: Axis;
       const root = area?.getBoundingClientRect()
       // scrolled under what stays at the top of the page
       const under = !!at && !!area && (at.top + at.bottom) / 2 < (area.closest('.main')?.getBoundingClientRect().top ?? 0) + parseFloat(getComputedStyle(area).getPropertyValue('--sticky-top') || '0')
-      setRect(at && root ? { left: at.left - root.left, top: at.top - root.top, width: at.right - at.left, height: at.bottom - at.top, before: hasGrips(area) ? BEFORE : -5, under, rtl: at.rtl } : null)
+      // (the column that is dragged can be scrolled out of a wide table, and its handle has to stay)
+      setRect((before) => at && root ? { left: at.left - root.left, top: at.top - root.top, width: at.right - at.left, height: at.bottom - at.top, before: hasGrips(area) ? BEFORE : -5, under, rtl: at.rtl } : dragging.current && before ? { ...before, under: true, away: true } : null)
     }
     // (the page is laid out after the update)
     const later = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(put) }
@@ -128,7 +163,7 @@ function Handle({ editor, axis, blockId, onOpen }: { editor: Editor; axis: Axis;
   // the menu goes with its handle when the page changes
   useLayoutEffect(() => { if (open && rect && button.current) setPlace(button.current.getBoundingClientRect()) }, [rect]) // eslint-disable-line react-hooks/exhaustive-deps
   // the handle follows the mouse, but not while its menu is open
-  useEffect(() => { onOpen(open) }, [open]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { onOpen(open || !!drag) }, [open, !!drag]) // eslint-disable-line react-hooks/exhaustive-deps
   // the row or column can be gone, when others edit the page
   const gone = !line
   useEffect(() => { if (gone) setPlace(null) }, [gone, setPlace])
@@ -143,6 +178,95 @@ function Handle({ editor, axis, blockId, onOpen }: { editor: Editor; axis: Axis;
     }
     editor.view.focus()
   }
+
+  /** Follows the pointer until the button is up. */
+  const press = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (e.button || !e.isPrimary) return
+    const handle = e.currentTarget
+    const point = { x: e.clientX, y: e.clientY }
+    const from = { x: e.clientX, y: e.clientY, dragged: false, stop: () => {} }
+    start.current?.stop?.()
+    start.current = from
+    handle.setPointerCapture(e.pointerId)
+    let frame = 0
+    let known: { doc: unknown; at: number[] } | null = null
+    // the place nearest to the pointer, in the table as it is now
+    const nearest = () => {
+      const now = lineOf(editor.state.doc, blockId, axis)
+      if (!now) return null
+      if (known?.doc !== now.table) known = { doc: now.table, at: places(now) }
+      const p = axis === 'row' ? point.y : point.x
+      let best: { to: number; at: number } | null = null
+      for (const edge of edgesOf(editor, now, known.at)) if (!best || Math.abs(edge.at - p) < Math.abs(best.at - p)) best = edge
+      // (a row that is merged with others has no place at all)
+      return best ? { now, ...best, stays: best.to === now.index || best.to === now.index + 1 } : { now, to: now.index, at: 0, stays: true }
+    }
+    const follow = () => {
+      // near the edge of what can be seen, the page or the wide table scrolls along
+      const table = layer.current?.parentElement
+      const now = lineOf(editor.state.doc, blockId, axis)
+      const dom = now && editor.view.nodeDOM(now.pos)
+      const area = axis === 'row' ? table?.closest('.main') : dom instanceof HTMLElement ? (dom.closest('.tableWrapper') ?? dom.querySelector('.tableWrapper')) : null
+      if (area) {
+        const r = area.getBoundingClientRect()
+        const covered = axis === 'row' && table ? parseFloat(getComputedStyle(table).getPropertyValue('--sticky-top') || '0') : 0
+        const [p, low, high] = axis === 'row' ? [point.y, Math.max(r.top, 0) + covered + 30, Math.min(r.bottom, window.innerHeight) - 40] : [point.x, r.left + 30, r.right - 30]
+        const by = p < low ? Math.max(-16, (p - low) / 4) : p > high ? Math.min(16, (p - high) / 4) : 0
+        if (by) area.scrollBy(axis === 'row' ? { top: by } : { left: by })
+      }
+      const goal = nearest()
+      const root = table?.getBoundingClientRect()
+      if (!goal || !root) return end()
+      const seen = axis === 'column' && area?.getBoundingClientRect()
+      const at = (seen ? Math.max(seen.left + 2, Math.min(goal.at, seen.right - 2)) : goal.at) - (axis === 'row' ? root.top : root.left)
+      const to = goal.stays ? null : goal.to
+      setDrag((d) => (d && d.to === to && Math.abs(d.at - at) < 0.5 ? d : { to, at }))
+      frame = requestAnimationFrame(follow)
+    }
+    const move = (ev: PointerEvent) => {
+      if (ev.pointerId !== e.pointerId) return
+      point.x = ev.clientX
+      point.y = ev.clientY
+      if (from.dragged || Math.hypot(point.x - from.x, point.y - from.y) < SLACK) return
+      from.dragged = dragging.current = true
+      setPlace(null)
+      follow()
+    }
+    const end = () => {
+      dragging.current = false
+      cancelAnimationFrame(frame)
+      handle.removeEventListener('pointermove', move)
+      handle.removeEventListener('pointerup', drop)
+      handle.removeEventListener('pointercancel', end)
+      handle.removeEventListener('lostpointercapture', end)
+      document.removeEventListener('keydown', key, true)
+      setDrag(null)
+    }
+    const drop = (ev: PointerEvent) => {
+      if (ev.pointerId !== e.pointerId) return
+      point.x = ev.clientX
+      point.y = ev.clientY
+      const goal = from.dragged ? nearest() : null
+      end()
+      if (!goal || goal.stays) return
+      const { tr } = editor.state
+      placeLine(tr, goal.now, goal.to)
+      if (tr.docChanged) editor.view.dispatch(tr)
+      editor.view.focus()
+    }
+    const key = (ev: KeyboardEvent) => {
+      if (ev.key !== 'Escape' || !from.dragged) return
+      ev.preventDefault()
+      ev.stopPropagation()
+      end()
+    }
+    from.stop = end
+    handle.addEventListener('pointermove', move)
+    handle.addEventListener('pointerup', drop)
+    handle.addEventListener('pointercancel', end)
+    handle.addEventListener('lostpointercapture', end)
+    document.addEventListener('keydown', key, true)
+  }
   const item = (label: string, Icon: LucideIcon, change: (tr: Transaction, line: Line) => void, can = true) => (
     <button type="button" className="menu-item" disabled={!can} onClick={run(change)}><Icon size={15} aria-hidden="true" /> {label}</button>
   )
@@ -156,20 +280,25 @@ function Handle({ editor, axis, blockId, onOpen }: { editor: Editor; axis: Axis;
   return (
     <>
       <span ref={layer} hidden />
-      {open && rect && <div className="table-line-mark" style={{ left: rect.left, top: rect.top, width: rect.width, height: rect.height }} />}
+      {drag && drag.to !== null && rect && (
+        <div className="table-line-drop" data-axis={axis} style={row ? { left: rect.left, width: rect.width, top: drag.at } : { top: rect.top, height: rect.height, left: drag.at }} />
+      )}
+      {(open || drag) && rect && !rect.away && <div className="table-line-mark" style={{ left: rect.left, top: rect.top, width: rect.width, height: rect.height }} />}
       {line && rect && (
         <button
           ref={button}
           type="button"
           className="table-handle"
           data-axis={axis}
-          title={name}
+          title={t('Drag to move, click for more')}
+          data-dragging={drag ? (places(line).some((to) => to !== line.index && to !== line.index + 1) ? 'on' : 'not') : undefined}
           aria-label={name}
           aria-expanded={open}
-          style={row ? { left: rect.rtl ? rect.left + rect.width + rect.before : rect.left - rect.before, top: rect.top + rect.height / 2, visibility: rect.under ? 'hidden' : undefined } : { left: rect.left + rect.width / 2, top: rect.top }}
+          style={row ? { left: rect.rtl ? rect.left + rect.width + rect.before : rect.left - rect.before, top: rect.top + rect.height / 2, visibility: rect.under ? 'hidden' : undefined } : { left: rect.left + rect.width / 2, top: rect.top, visibility: rect.away ? 'hidden' : undefined }}
           // the cursor stays where it is
           onMouseDown={(e) => e.preventDefault()}
-          onClick={(e) => setPlace(open ? null : e.currentTarget.getBoundingClientRect())}
+          onPointerDown={press}
+          onClick={(e) => { if (!start.current?.dragged || !e.detail) setPlace(open ? null : e.currentTarget.getBoundingClientRect()) }}
         >
           <Dots size={12} aria-hidden="true" />
         </button>
